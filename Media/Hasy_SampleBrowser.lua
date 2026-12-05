@@ -1,13 +1,8 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.4
+-- @version 0.1.5
 -- @changelog
---   New layout for narrow windows (docked at the side of REAPER):
---   - Folders sit above the list; drag the handle under them to resize.
---   - Search gets its own row, with the filters below it.
---   - The list shows name and length; search results show the folder under the name.
---   - Preview controls, footer and the empty screen shrink to fit.
---   The window can now be made as narrow as 260 px.
+--   Fix the Auto-play button: it can be turned back on again.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -18,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.4'
+local VERSION = '0.1.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -613,6 +608,19 @@ local function segmented(id, options, value)
   end
   ImGui.PopStyleVar(ctx)
   return value
+end
+
+-- A button that looks like a lit segment when `on`. Returns true when clicked.
+local function toggle_button(label, on, tip)
+  if on then
+    ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.24))
+    ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, with_alpha(settings.col_accent, 0.34))
+    ImGui.PushStyleColor(ctx, ImGui.Col_Text, lighten(settings.col_accent, 0.35))
+  end
+  local pressed = ImGui.Button(ctx, label)
+  if on then ImGui.PopStyleColor(ctx, 3) end
+  if tip and ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, tip) end
+  return pressed
 end
 
 local function segmented_width(options)
@@ -1708,8 +1716,9 @@ local function draw_preview_panel(h)
     end
     if show_auto then
       ImGui.SameLine(ctx)
-      local auto = segmented('auto', { { 'on', auto_label, 'Play samples when you select them' } }, settings.autoplay and 'on' or 'off')
-      if auto == 'on' and ImGui.IsItemClicked(ctx, 0) then settings.autoplay = not settings.autoplay end
+      if toggle_button(auto_label .. '##auto', settings.autoplay, 'Play samples when you select them') then
+        settings.autoplay = not settings.autoplay
+      end
     end
     if vol_w >= 40 then
       ImGui.SameLine(ctx, 0, compact and sp or 14)
