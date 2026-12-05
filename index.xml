@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="5cb308a8ccf7407ff3c5a7a69d54056b26ddfa09">
+<index version="1" name="hasy Scripts" commit="c5525acf22500755bc45f8e3e1aece67c8c905f9">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -38,6 +38,12 @@ Plugins already in the picker are marked "added" and can be removed with the Rem
       <version name="0.1.5" author="Hasy Miller" time="2026-12-05T11:00:58Z">
         <changelog><![CDATA[Add Plugin: clicking Add no longer toggles the screenshot checkbox. The footer now uses two rows so nothing overlaps.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/5cb308a8ccf7407ff3c5a7a69d54056b26ddfa09/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.2.0" author="Hasy Miller" time="2026-12-05T11:07:53Z">
+        <changelog><![CDATA[Screenshots show the whole plugin interface, centered over a blurred copy of itself that fills the tile.
+New image style setting: whole image on blurred background (default) or crop to fill.
+More reliable captures: the plugin window is centered on screen and brought to the front before the shot.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/c5525acf22500755bc45f8e3e1aece67c8c905f9/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
