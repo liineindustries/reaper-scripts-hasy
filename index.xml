@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="d5f2a9a007fdf567fc843533d59188db29c67f99">
+<index version="1" name="hasy Scripts" commit="792505bb07f7d6449e4243e10feb8e05a4635e3f">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -60,6 +60,10 @@ More reliable captures: the plugin window is centered on screen and brought to t
       <version name="0.2.4" author="Hasy Miller" time="2026-12-05T11:46:25Z">
         <changelog><![CDATA[Toolbar buttons (including macros that run the picker) now turn off when the window closes.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/d5f2a9a007fdf567fc843533d59188db29c67f99/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.2.5" author="Hasy Miller" time="2026-12-05T12:09:29Z">
+        <changelog><![CDATA[Fixed: running the action again closes the picker instead of opening a second one.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/792505bb07f7d6449e4243e10feb8e05a4635e3f/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
