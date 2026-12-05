@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1" name="hasy Scripts" commit="f25a43156b96a8dccf13267579cd682775e0698d">
+  <category name="FX">
+    <reapack name="hasy_Plugin Picker.lua" type="script" desc="Plugin Picker - visual plugin browser (Studio One style)">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 Personal visual plugin picker for REAPER. Requires ReaImGui 0.10+ and js_ReaScriptAPI (for screenshots).\par}
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 Click a tile to insert the plugin on the selected tracks. Opt/Alt+click inserts on the selected items (take FX), Shift+click keeps the picker open.\par}
+}
+]]></description>
+        <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub</link>
+      </metadata>
+      <version name="0.1.0" author="hasy" time="2026-12-05T02:18:52Z">
+        <changelog><![CDATA[First ReaPack release.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/f25a43156b96a8dccf13267579cd682775e0698d/FX/hasy_Plugin%20Picker.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <metadata>
+    <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub repository</link>
+  </metadata>
+</index>
