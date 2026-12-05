@@ -27,7 +27,8 @@ Running the action again while the picker is open closes it.
 - **Search**: words are matched together; `!comp` filters to groups starting with "comp".
 - **Right-click a tile**: groups, rename, capture screenshot (auto or manual), image from file, remove.
 - **Cmd/Ctrl+drag**: reorder tiles.
-- **Edit**: create, rename, reorder and delete groups.
+- **Drag a group tab** to reorder the groups (the cursor turns into the move icon and a marker shows where it lands).
+- **Edit**: create, rename and delete groups; drag the `≡` handle on a row to reorder.
 - **Settings**: tile size, image size, colors, window size, behaviour, batch screenshot capture.
 
 ## Data

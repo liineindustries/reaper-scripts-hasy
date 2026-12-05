@@ -234,6 +234,7 @@ local state = {
   refocus = false,
   dragging = nil,   -- tile being reordered (Cmd/Ctrl+drag)
   track_drag = nil, -- plugin being dragged (plain drag) onto a track, item or group tab
+  group_drag = nil, -- group tab being dragged to reorder groups
   tab_rects = {},   -- group tab rects from this frame: { group, x1, y1, x2, y2 }
   win_rect = nil,
   toast = nil, toast_t = 0,
@@ -603,6 +604,20 @@ local function rename_group(i, new_name)
     for j, g in ipairs(p.groups) do if g == old then p.groups[j] = new_name end end
   end
   if state.tab == old then state.tab = new_name end
+  save_lib()
+end
+
+-- Moves group `name` next to group `target` (before it, or after it if `after`).
+local function move_group(name, target, after)
+  if name == target then return end
+  local si
+  for i, g in ipairs(lib.groups) do if g == name then si = i break end end
+  if not si then return end
+  table.remove(lib.groups, si)
+  local ti
+  for i, g in ipairs(lib.groups) do if g == target then ti = i break end end
+  if not ti then table.insert(lib.groups, si, name) return end
+  table.insert(lib.groups, after and ti + 1 or ti, name)
   save_lib()
 end
 
@@ -1086,6 +1101,30 @@ local function tab_button(label, selected, id)
   return pressed
 end
 
+-- Reordering group tabs by dragging: move cursor, insertion marker, move on release.
+local function handle_group_tab_drag(sp)
+  local g = state.group_drag
+  if not g then return end
+  ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeAll)
+  local mx, my = ImGui.GetMousePos(ctx)
+  local target, after, rect
+  for _, t in ipairs(state.tab_rects) do
+    if mx >= t[2] - sp / 2 and mx <= t[4] + sp / 2 and my >= t[3] and my <= t[5] then
+      target, rect, after = t[1], t, mx > (t[2] + t[4]) / 2
+      break
+    end
+  end
+  if ImGui.IsMouseDown(ctx, 0) then
+    if target and target ~= g then
+      local lx = after and (rect[4] + sp / 2) or (rect[2] - sp / 2)
+      ImGui.DrawList_AddLine(ImGui.GetWindowDrawList(ctx), lx, rect[3] - 2, lx, rect[5] + 2, settings.col_accent, 3)
+    end
+    return
+  end
+  state.group_drag = nil
+  if target then move_group(g, target, after) end
+end
+
 local function draw_tabs()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local start_x, start_y = ImGui.GetCursorPos(ctx)
@@ -1117,7 +1156,12 @@ local function draw_tabs()
     else
       line_x = start_x + w
     end
-    if tab_button(e.label, state.tab == e.group, 'tab' .. i) then
+    local pressed = tab_button(e.label, state.tab == e.group, 'tab' .. i)
+    -- drag a group tab to reorder the groups
+    if e.group and not state.group_drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, 0) then
+      state.group_drag = e.group
+    end
+    if pressed and not state.group_drag then
       state.tab = e.group
       state.sel = 1
     end
@@ -1143,6 +1187,7 @@ local function draw_tabs()
       end
     end
   end
+  handle_group_tab_drag(sp)
 end
 
 local function draw_grid(list, height)
@@ -1370,9 +1415,37 @@ local function draw_groups_modal()
     for i, g in ipairs(lib.groups) do
       ImGui.PushID(ctx, i)
       state.group_edit[i] = state.group_edit[i] or g
+
+      -- move handle: drag it onto another row to reorder
+      local function accept_group_drop()
+        if not ImGui.BeginDragDropTarget(ctx) then return end
+        local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_GROUP')
+        if rv and payload ~= g then
+          local _, y1 = ImGui.GetItemRectMin(ctx)
+          local _, y2 = ImGui.GetItemRectMax(ctx)
+          local _, my = ImGui.GetMousePos(ctx)
+          move_group(payload, g, my > (y1 + y2) / 2)
+          structural = true
+        end
+        ImGui.EndDragDropTarget(ctx)
+      end
+      ImGui.Button(ctx, '≡##grip')
+      if ImGui.IsItemHovered(ctx) or ImGui.IsItemActive(ctx) then
+        ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeAll)
+      end
+      ImGui.SetItemTooltip(ctx, 'Drag to reorder')
+      if ImGui.BeginDragDropSource(ctx) then
+        ImGui.SetDragDropPayload(ctx, 'PP_GROUP', g)
+        ImGui.Text(ctx, g)
+        ImGui.EndDragDropSource(ctx)
+      end
+      accept_group_drop()
+      ImGui.SameLine(ctx)
+
       ImGui.SetNextItemWidth(ctx, 240)
       local rv, txt = ImGui.InputText(ctx, '##name', state.group_edit[i])
       if rv then state.group_edit[i] = txt end
+      accept_group_drop()
       if ImGui.IsItemDeactivatedAfterEdit(ctx) then
         rename_group(i, state.group_edit[i])
         state.group_edit[i] = lib.groups[i]
