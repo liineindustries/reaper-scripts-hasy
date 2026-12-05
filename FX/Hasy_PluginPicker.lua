@@ -1,5 +1,5 @@
--- @description Plugin Picker - visual plugin browser (Studio One style)
--- @author hasy
+-- @description Plugin Picker - visual plugin browser
+-- @author Hasy Miller
 -- @version 0.1.0
 -- @changelog
 --   First ReaPack release.
