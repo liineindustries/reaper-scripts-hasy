@@ -19,6 +19,8 @@ Running the action again while the picker is open closes it.
   New plugins get a screenshot automatically (can be turned off). If a group tab is open, new plugins join that group.
 - **Click a tile**: insert on selected tracks (or the last touched track).
   `Opt/Alt+click`: insert on selected items (take FX). `Shift+click`: keep the picker open.
+- **Drag a tile onto a track** (arrange, TCP or mixer) to insert it there, or onto a media item to add it as take FX.
+  A tooltip shows the drop target while you drag. Hold `Shift` when releasing to keep the picker open.
 - **Keyboard**: type to search, arrows to move, `Enter` to insert, `Tab`/`Shift+Tab` to switch group, `Esc` to close.
 - **Search**: words are matched together; `!comp` filters to groups starting with "comp".
 - **Right-click a tile**: groups, rename, capture screenshot (auto or manual), image from file, remove.

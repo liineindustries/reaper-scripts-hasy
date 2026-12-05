@@ -232,7 +232,9 @@ local state = {
   place_window = true,
   apply_size = false,
   refocus = false,
-  dragging = nil,
+  dragging = nil,   -- tile being reordered (Cmd/Ctrl+drag)
+  track_drag = nil, -- plugin being dragged out onto a track/item (plain drag)
+  win_rect = nil,
   toast = nil, toast_t = 0,
   add_query = '', add_type = 'All', add_hide = false, add_open = false, added_now = {},
   group_edit = {}, new_group = '',
@@ -347,26 +349,33 @@ local function target_tracks()
   return t
 end
 
+local function selected_takes()
+  local t = {}
+  for i = 0, r.CountSelectedMediaItems(0) - 1 do
+    local take = r.GetActiveTake(r.GetSelectedMediaItem(0, i))
+    if take then t[#t + 1] = take end
+  end
+  return t
+end
+
 -- target: 'tracks' | 'takes' | 'master'
-local function insert_plugin(p, target)
+-- explicit: optional list of tracks (or takes) to use instead of the selection
+local function insert_plugin(p, target, explicit)
   local count, first_tr, first_take, first_idx = 0, nil, nil, nil
   local had_targets = false
   r.Undo_BeginBlock()
   r.PreventUIRefresh(1)
   if target == 'takes' then
-    for i = 0, r.CountSelectedMediaItems(0) - 1 do
-      local take = r.GetActiveTake(r.GetSelectedMediaItem(0, i))
-      if take then
-        had_targets = true
-        local idx = r.TakeFX_AddByName(take, p.name, -1)
-        if idx >= 0 then
-          count = count + 1
-          if not first_take then first_take, first_idx = take, idx end
-        end
+    for _, take in ipairs(explicit or selected_takes()) do
+      had_targets = true
+      local idx = r.TakeFX_AddByName(take, p.name, -1)
+      if idx >= 0 then
+        count = count + 1
+        if not first_take then first_take, first_idx = take, idx end
       end
     end
   else
-    local tracks = target == 'master' and { r.GetMasterTrack(0) } or target_tracks()
+    local tracks = explicit or (target == 'master' and { r.GetMasterTrack(0) } or target_tracks())
     for _, tr in ipairs(tracks) do
       had_targets = true
       local idx = r.TrackFX_AddByName(tr, p.name, false, -1)
@@ -394,11 +403,68 @@ local function insert_plugin(p, target)
   return true
 end
 
+local function close_after_insert(ok)
+  if ok and settings.close_after_insert and not ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) then state.open = false end
+end
+
 local function activate_plugin(p)
   local alt = ImGui.IsKeyDown(ctx, ImGui.Mod_Alt)
-  local shift = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift)
-  local ok = insert_plugin(p, alt and 'takes' or 'tracks')
-  if ok and settings.close_after_insert and not shift then state.open = false end
+  close_after_insert(insert_plugin(p, alt and 'takes' or 'tracks'))
+end
+
+------------------------------------------------------------------------
+-- Drag a tile out of the picker onto a track or item
+------------------------------------------------------------------------
+local function track_display_name(tr)
+  local num = r.GetMediaTrackInfo_Value(tr, 'IP_TRACKNUMBER')
+  if num == -1 then return 'Master' end
+  local _, name = r.GetSetMediaTrackInfo_String(tr, 'P_NAME', '', false)
+  return ('Track %d'):format(math.floor(num)) .. (name ~= '' and (': ' .. name) or '')
+end
+
+-- What's under the mouse in REAPER (arrange items, TCP, MCP)? nil when over the picker.
+local function drop_target_under_mouse()
+  local mx, my = r.GetMousePosition()
+  local ix, iy = ImGui.PointConvertNative(ctx, mx, my, false)
+  local wr = state.win_rect
+  if wr and ix >= wr[1] and ix <= wr[3] and iy >= wr[2] and iy <= wr[4] then return nil end
+  local item, take = r.GetItemFromPoint(mx, my, false)
+  if item then
+    take = take or r.GetActiveTake(item)
+    if take then
+      local _, tname = r.GetSetMediaItemTakeInfo_String(take, 'P_NAME', '', false)
+      return { kind = 'take', obj = take, label = 'Item: ' .. (tname ~= '' and tname or 'untitled') }
+    end
+  end
+  local tr = r.GetTrackFromPoint(mx, my)
+  if tr then return { kind = 'track', obj = tr, label = track_display_name(tr) } end
+  return nil
+end
+
+local function handle_track_drag()
+  local p = state.track_drag
+  if not p then return end
+  local target = drop_target_under_mouse()
+  -- the real OS button state is more reliable once the mouse has left our window
+  local down = ImGui.IsMouseDown(ctx, 0)
+  if r.JS_Mouse_GetState then down = (r.JS_Mouse_GetState(1) & 1) == 1 end
+  if down then
+    if ImGui.BeginTooltip(ctx) then
+      ImGui.Text(ctx, p.label)
+      if target then
+        ImGui.TextColored(ctx, settings.col_accent, '-> ' .. target.label)
+      else
+        ImGui.TextDisabled(ctx, 'Drop on a track or item')
+      end
+      ImGui.EndTooltip(ctx)
+    end
+    return
+  end
+  -- mouse released: drop
+  state.track_drag = nil
+  if not target then return end
+  local ok = insert_plugin(p, target.kind == 'take' and 'takes' or 'tracks', { target.obj })
+  close_after_insert(ok)
 end
 
 ------------------------------------------------------------------------
@@ -857,7 +923,12 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   local hovered = ImGui.IsItemHovered(ctx)
   local reorder_mod = ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl) -- Cmd on macOS
 
-  if clicked and not reorder_mod then
+  -- plain drag starts a drag out onto a track or item
+  if ImGui.IsItemActive(ctx) and not reorder_mod and not state.dragging and ImGui.IsMouseDragging(ctx, 0) then
+    state.track_drag = p
+  end
+
+  if clicked and not reorder_mod and not state.track_drag then
     state.sel = i
     activate_plugin(p)
   end
@@ -868,7 +939,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   end
 
   -- Cmd/Ctrl + drag to reorder (or drop onto a group tab)
-  if (reorder_mod or state.dragging == p.name) and ImGui.BeginDragDropSource(ctx) then
+  if not state.track_drag and (reorder_mod or state.dragging == p.name) and ImGui.BeginDragDropSource(ctx) then
     state.dragging = p.name
     ImGui.SetDragDropPayload(ctx, 'PP_TILE', p.name)
     ImGui.Text(ctx, p.label)
@@ -886,7 +957,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
     end
     ImGui.EndDragDropTarget(ctx)
   end
-  if hovered and not state.dragging then
+  if hovered and not state.dragging and not state.track_drag then
     ImGui.SetItemTooltip(ctx, p.name .. (#p.groups > 0 and ('\nGroups: ' .. table.concat(p.groups, ', ')) or ''))
   end
 
@@ -1094,9 +1165,9 @@ local function draw_footer(n_shown)
     text, col = state.toast, settings.col_accent
   else
     col = with_alpha(settings.col_text, 0.45)
-    local long = ('Enter insert  |  %s+click: on items  |  Shift+click: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
+    local long = ('Enter insert  |  Drag to a track/item  |  %s+click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
       :format(ALT_NAME, MOD_NAME)
-    local short = ('Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
+    local short = ('Drag to a track  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
     text = ImGui.CalcTextSize(ctx, long) <= text_max and long or short
   end
   ImGui.AlignTextToFramePadding(ctx)
@@ -1456,6 +1527,8 @@ local function draw_main()
   local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, MAIN_FLAGS)
   if visible then
     local win_w, win_h = ImGui.GetWindowSize(ctx)
+    local wx, wy = ImGui.GetWindowPos(ctx)
+    state.win_rect = { wx, wy, wx + win_w, wy + win_h }
     if not ImGui.IsPopupOpen(ctx, 'Settings') then settings.win_w, settings.win_h = win_w, win_h end
 
     local popup_was_open = any_popup_open()
@@ -1475,6 +1548,7 @@ local function draw_main()
     draw_rename_modal()
     draw_groups_modal()
     draw_settings_modal()
+    handle_track_drag()
     handle_keys(list, popup_was_open)
   end
   ImGui.End(ctx)
