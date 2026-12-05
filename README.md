@@ -53,7 +53,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | --- | --- |
 | ⚡ **Fast** | Opens at the mouse with the cursor already in the search box. Type, double-click, done. |
 | 🖼️ **Screenshots** | Every plugin gets a picture of its whole interface, captured automatically or by hand, and shown centered over a blurred copy of itself. |
-| 🗂️ **Groups** | Sort plugins into groups like *Equalizer*, *Compressor* or *Reverbs*, then switch with a click or `Tab`. |
+| 🗂️ **Groups** | Sort plugins into groups like *Equalizer*, *Compressor* or *Reverbs*, then switch with a click or `Tab`. A small pill on each tile shows its group, so the ones without a pill still need sorting. |
 | 🧹 **No clutter** | Only the plugins you add appear, not everything REAPER found when scanning. |
 | 🖱️ **Drag & drop** | Drag a tile onto a track, a media item or a group. Reorder tiles and groups the same way. |
 | 🎨 **Your look** | Tile size, image size, font size, colors and window size are all adjustable. |
@@ -94,7 +94,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 
 ### ⚙️ Settings
 
-- **Grid:** minimum tile width, image height, spacing, label lines, font size, image style (whole image on a blurred background, or cropped to fill), type badge (VST3, AU…)
+- **Grid:** minimum tile width, image height, spacing, label lines, font size, image style (whole image on a blurred background, or cropped to fill), type badge (VST3, AU…), group pill
 - **Window:** size, and whether it opens at the mouse or centered
 - **Behavior:** close after inserting, open the plugin window after inserting, auto-capture new plugins
 - **Screenshots:** capture delay, maximum image size, top crop, capture missing or recapture all

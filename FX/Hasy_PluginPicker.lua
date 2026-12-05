@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.2
+-- @version 0.2.3
 -- @changelog
---   macOS: screenshots capture the plugin window itself, so moving the mouse or other windows can't spoil the shot.
+--   Tiles show a small pill with their group, so plugins without a group are easy to spot (can be turned off in Settings).
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.2'
+local VERSION = '0.2.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -118,6 +118,7 @@ local DEFAULT_SETTINGS = {
   label_lines = 3,
   image_style = 'blur',  -- 'blur': whole image centered over a blurred copy; 'fill': crop to fill
   show_type_badge = true,
+  show_group_pill = true, -- small pill with the plugin's group (no pill = not grouped yet)
   close_after_insert = true,
   float_after_insert = true,
   capture_on_add = true,
@@ -1264,6 +1265,21 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
     local tw = ImGui.CalcTextSize(ctx, hint)
     ImGui.DrawList_AddText(dl, x + (w - tw) / 2, y + (img_h - line_h) / 2, with_alpha(s.col_text, 0.30), hint)
   end
+  -- group pill (top right): tiles without one still need a group
+  if s.show_group_pill and #p.groups > 0 then
+    local label = p.groups[1] .. (#p.groups > 1 and ('  +' .. (#p.groups - 1)) or '')
+    local max_w = w * 0.6 - 16
+    if ImGui.CalcTextSize(ctx, label) > max_w then
+      local short = p.groups[1]
+      while #short > 1 and ImGui.CalcTextSize(ctx, short .. '...') > max_w do short = short:sub(1, -2) end
+      label = short .. '...'
+    end
+    local tw = ImGui.CalcTextSize(ctx, label)
+    local px2 = x + w - 6
+    local px1 = px2 - tw - 12
+    ImGui.DrawList_AddRectFilled(dl, px1, y + 6, px2, y + 8 + line_h, with_alpha(s.col_accent, 0.92), line_h)
+    ImGui.DrawList_AddText(dl, px1 + 6, y + 7, 0x101010FF, label)
+  end
   if s.show_type_badge then
     local t = p._type
     local tw = ImGui.CalcTextSize(ctx, t)
@@ -1912,6 +1928,7 @@ local function draw_settings_modal()
   ImGui.SameLine(ctx)
   if ImGui.RadioButton(ctx, 'Crop to fill', s.image_style == 'fill') then s.image_style = 'fill' end
   _, s.show_type_badge = ImGui.Checkbox(ctx, 'Show plugin type badge (VST3, AU...)', s.show_type_badge)
+  _, s.show_group_pill = ImGui.Checkbox(ctx, 'Show group pill (tiles without one have no group yet)', s.show_group_pill)
 
   ImGui.SeparatorText(ctx, 'Window')
   ImGui.SetNextItemWidth(ctx, W); rv, s.win_w = ImGui.SliderInt(ctx, 'Width', math.floor(s.win_w), 420, 2600)
