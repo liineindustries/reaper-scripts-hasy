@@ -52,7 +52,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | | |
 | --- | --- |
 | ⚡ **Fast** | Opens at the mouse with the cursor already in the search box. Type, click, done. |
-| 🖼️ **Screenshots** | Every plugin gets a picture of its own interface, captured automatically or by hand. |
+| 🖼️ **Screenshots** | Every plugin gets a picture of its whole interface, captured automatically or by hand, and shown centered over a blurred copy of itself. |
 | 🗂️ **Groups** | Sort plugins into groups like *Equalizer*, *Compressor* or *Reverbs*, then switch with a click or `Tab`. |
 | 🧹 **No clutter** | Only the plugins you add appear, not everything REAPER found when scanning. |
 | 🖱️ **Drag & drop** | Drag a tile onto a track, a media item or a group. Reorder tiles and groups the same way. |
@@ -93,7 +93,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 
 ### ⚙️ Settings
 
-- **Grid:** minimum tile width, image height, spacing, label lines, font size, crop or fit images, type badge (VST3, AU…)
+- **Grid:** minimum tile width, image height, spacing, label lines, font size, image style (whole image on a blurred background, or cropped to fill), type badge (VST3, AU…)
 - **Window:** size, and whether it opens at the mouse or centered
 - **Behavior:** close after inserting, open the plugin window after inserting, auto-capture new plugins
 - **Screenshots:** capture delay, maximum image size, top crop, capture missing or recapture all
@@ -114,7 +114,7 @@ Your plugin list, groups and screenshots are saved in:
 <REAPER resource path>/Data/hasy_PluginPicker/
 ├── library.lua      plugins, groups and order
 ├── settings.lua     your settings
-└── screenshots/     captured images
+└── screenshots/     captured images (blur/ holds the background copies)
 ```
 
 They're stored outside the script, so updating or reinstalling keeps them.

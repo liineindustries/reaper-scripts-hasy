@@ -1,8 +1,10 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.1.5
+-- @version 0.2.0
 -- @changelog
---   Add Plugin: clicking Add no longer toggles the screenshot checkbox. The footer now uses two rows so nothing overlaps.
+--   Screenshots show the whole plugin interface, centered over a blurred copy of itself that fills the tile.
+--   New image style setting: whole image on blurred background (default) or crop to fill.
+--   More reliable captures: the plugin window is centered on screen and brought to the front before the shot.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.1.5'
+local VERSION = '0.2.0'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -116,7 +118,7 @@ local DEFAULT_SETTINGS = {
   tile_spacing = 14,
   image_aspect = 0.68,   -- image height / tile width
   label_lines = 3,
-  image_fill = true,     -- true: crop to fill, false: fit inside
+  image_style = 'blur',  -- 'blur': whole image centered over a blurred copy; 'fill': crop to fill
   show_type_badge = true,
   close_after_insert = true,
   float_after_insert = true,
@@ -131,6 +133,7 @@ local settings = read_table(SETTINGS_FILE) or {}
 for k, v in pairs(DEFAULT_SETTINGS) do
   if settings[k] == nil then settings[k] = v end
 end
+settings.image_fill = nil -- replaced by image_style in 0.2.0
 
 local function save_settings() write_table(SETTINGS_FILE, settings) end
 
@@ -510,11 +513,13 @@ local img_cache = {}       -- path -> image | false
 local loads_this_frame = 0
 local MAX_LOADS_PER_FRAME = 4  -- keeps opening fast with many screenshots
 
-local function shot_path(p) return p.shot and (SHOT_DIR .. '/' .. p.shot) end
+local BLUR_DIR = SHOT_DIR .. '/blur'
+r.RecursiveCreateDirectory(BLUR_DIR, 0)
 
-local function get_image(p)
-  local path = shot_path(p)
-  if not path then return nil end
+local function shot_path(p) return p.shot and (SHOT_DIR .. '/' .. p.shot) end
+local function blur_path(p) return p.shot and (BLUR_DIR .. '/' .. p.shot:gsub('%.%w+$', '') .. '.png') end
+
+local function load_image(path)
   local img = img_cache[path]
   if img == nil then
     if loads_this_frame >= MAX_LOADS_PER_FRAME then return nil end
@@ -532,12 +537,76 @@ local function get_image(p)
   return img or nil
 end
 
-local function forget_image(p)
+local function get_image(p)
   local path = shot_path(p)
-  if not path then return end
+  return path and load_image(path)
+end
+
+-- Makes a small, heavily blurred copy of a screenshot. It's drawn stretched
+-- behind the screenshot; the GPU's smooth scaling finishes the blur.
+local HAS_LICE = r.JS_LICE_LoadPNG ~= nil and r.JS_LICE_ScaledBlit ~= nil and r.JS_LICE_WritePNG ~= nil
+local BLUR_SIZE = 40 -- longest side of the saved blur image
+
+local function make_blur(src, dst)
+  local bmp
+  if src:lower():match('%.jpe?g$') then
+    if r.JS_LICE_LoadJPG then bmp = r.JS_LICE_LoadJPG(src) end
+  else
+    bmp = r.JS_LICE_LoadPNG(src)
+  end
+  if not bmp then return false end
+  local w, h = r.JS_LICE_GetWidth(bmp), r.JS_LICE_GetHeight(bmp)
+  if w < 2 or h < 2 then r.JS_LICE_DestroyBitmap(bmp) return false end
+  local sw, sh
+  if w >= h then sw, sh = BLUR_SIZE, math.max(2, math.floor(BLUR_SIZE * h / w + 0.5))
+  else sw, sh = math.max(2, math.floor(BLUR_SIZE * w / h + 0.5)), BLUR_SIZE end
+  -- blur at 4x first so the final shrink doesn't pick random pixels
+  local mw, mh = sw * 4, sh * 4
+  local a, b = r.JS_LICE_CreateBitmap(true, mw, mh), r.JS_LICE_CreateBitmap(true, mw, mh)
+  r.JS_LICE_ScaledBlit(a, 0, 0, mw, mh, bmp, 0, 0, w, h, 1, 'COPY')
+  for _ = 1, 3 do
+    r.JS_LICE_Blit(b, 0, 0, a, 0, 0, mw, mh, 1, 'BLUR')
+    r.JS_LICE_Blit(a, 0, 0, b, 0, 0, mw, mh, 1, 'BLUR')
+  end
+  local small, tmp = r.JS_LICE_CreateBitmap(true, sw, sh), r.JS_LICE_CreateBitmap(true, sw, sh)
+  r.JS_LICE_ScaledBlit(small, 0, 0, sw, sh, a, 0, 0, mw, mh, 1, 'COPY')
+  for _ = 1, 3 do
+    r.JS_LICE_Blit(tmp, 0, 0, small, 0, 0, sw, sh, 1, 'BLUR')
+    r.JS_LICE_Blit(small, 0, 0, tmp, 0, 0, sw, sh, 1, 'BLUR')
+  end
+  local ok = r.JS_LICE_WritePNG(dst, small, false)
+  for _, bm in ipairs({ bmp, a, b, small, tmp }) do r.JS_LICE_DestroyBitmap(bm) end
+  return ok and file_exists(dst)
+end
+
+local blur_failed = {} -- path -> true, so a broken image isn't retried every frame
+
+local function get_blur(p)
+  local path = blur_path(p)
+  if not path or not HAS_LICE then return nil end
+  if img_cache[path] == nil and not blur_failed[path] and not file_exists(path) then
+    -- making one takes a few ms: at most one per frame
+    if loads_this_frame >= MAX_LOADS_PER_FRAME then return nil end
+    loads_this_frame = loads_this_frame + 1
+    if not make_blur(shot_path(p), path) then blur_failed[path] = true return nil end
+  end
+  return load_image(path)
+end
+
+local function forget_path(path)
   local img = img_cache[path]
   if img then ImGui.Detach(ctx, img) end
   img_cache[path] = nil
+end
+
+local function forget_image(p)
+  local path = shot_path(p)
+  if not path then return end
+  forget_path(path)
+  local bpath = blur_path(p)
+  forget_path(bpath)
+  blur_failed[bpath] = nil
+  os.remove(bpath) -- remade from the new screenshot when next drawn
 end
 
 local function clear_image(p)
@@ -683,6 +752,29 @@ local function image_looks_blank(path)
   return hi - lo < 10
 end
 
+-- Moves the plugin window to the middle of REAPER's screen and in front of
+-- other windows, so nothing covers it or pushes it off screen during the shot.
+local function bring_into_view(hwnd)
+  if not (r.JS_Window_GetRect and r.JS_Window_Move and r.JS_Window_GetViewportFromRect) then return end
+  local ok, l, t, rr, b = r.JS_Window_GetRect(hwnd)
+  local ok2, ml, mt, mr, mb = r.JS_Window_GetRect(r.GetMainHwnd())
+  if not (ok and ok2) then return end
+  local vl, vt, vr, vb = r.JS_Window_GetViewportFromRect(ml, mt, mr, mb, true)
+  if not vb then return end
+  local w, h = math.abs(rr - l), math.abs(b - t)
+  local x0, x1 = math.min(vl, vr), math.max(vl, vr)
+  local y0, y1 = math.min(vt, vb), math.max(vt, vb)
+  local x = math.max(x0, x0 + ((x1 - x0) - w) // 2)
+  local y = y0 + ((y1 - y0) - h) // 2
+  if IS_MAC then
+    y = math.min(y, y1 - h) -- macOS positions by the bottom edge: keep the title bar on screen
+  else
+    y = math.max(y, y0)
+  end
+  r.JS_Window_Move(hwnd, math.floor(x), math.floor(y))
+  if r.JS_Window_SetZOrder then r.JS_Window_SetZOrder(hwnd, 'TOP') end
+end
+
 local function view_rect(hwnd)
   local _, l, t, rr, b = r.JS_Window_GetClientRect(find_plugin_view(hwnd))
   return l, t, rr, b
@@ -816,7 +908,10 @@ local function process_capture()
     if now - cur.t0 > 10 then capture_fail_current('no window') end
     return
   end
-  cur.t_win = cur.t_win or now
+  if not cur.t_win then
+    cur.t_win = now
+    bring_into_view(hwnd)
+  end
 
   if not cur.shooting then
     -- some plugins (Waves...) load their interface late and resize the window:
@@ -835,6 +930,7 @@ local function process_capture()
     if ready then
       cap.request = false
       cur.shooting = true
+      if r.JS_Window_SetZOrder then r.JS_Window_SetZOrder(hwnd, 'TOP') end
       cap.hide_frames = 3 -- hide our status window so it can't end up in the shot
     end
     return
@@ -964,12 +1060,13 @@ local function wrap_label(text, max_w, max_lines)
   return lines
 end
 
-local function draw_image(dl, img, x1, y1, x2, y2)
+local function draw_image(dl, p, img, x1, y1, x2, y2)
   local iw, ih = ImGui.Image_GetSize(img)
   if iw <= 0 or ih <= 0 then return false end
   local bw, bh = x2 - x1, y2 - y1
   local img_ar, box_ar = iw / ih, bw / bh
-  if settings.image_fill then
+  local TOP = ImGui.DrawFlags_RoundCornersTop
+  if settings.image_style == 'fill' then
     local u0, v0, u1, v1 = 0, 0, 1, 1
     if img_ar > box_ar then -- wider than the box: crop the sides
       local frac = box_ar / img_ar
@@ -977,14 +1074,38 @@ local function draw_image(dl, img, x1, y1, x2, y2)
     else -- taller: keep the top (where most plugin headers are)
       v1 = img_ar / box_ar
     end
-    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, 8, ImGui.DrawFlags_RoundCornersTop)
-  else
-    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, 0x00000040, 8, ImGui.DrawFlags_RoundCornersTop)
-    local w, h
-    if img_ar > box_ar then w, h = bw, bw / img_ar else w, h = bh * img_ar, bh end
-    local ox, oy = x1 + (bw - w) / 2, y1 + (bh - h) / 2
-    ImGui.DrawList_AddImage(dl, img, ox, oy, ox + w, oy + h)
+    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, 8, TOP)
+    return true
   end
+
+  -- background: a blurred copy of the screenshot, cropped to fill the area and darkened
+  local blur = get_blur(p)
+  if blur then
+    local u0, v0, u1, v1 = 0, 0, 1, 1
+    if img_ar > box_ar then
+      local frac = box_ar / img_ar
+      u0 = (1 - frac) / 2; u1 = u0 + frac
+    else
+      local frac = img_ar / box_ar
+      v0 = (1 - frac) / 2; v1 = v0 + frac
+    end
+    ImGui.DrawList_AddImageRounded(dl, blur, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, 8, TOP)
+    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, 0x00000059, 8, TOP)
+  else
+    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, 0x00000040, 8, TOP)
+  end
+
+  -- the whole screenshot, centered, with a soft shadow
+  local pad = math.max(4, math.floor(math.min(bw, bh) * 0.06))
+  local aw, ah = bw - pad * 2, bh - pad * 2
+  if aw < 4 or ah < 4 then return true end
+  local w, h
+  if img_ar > aw / ah then w, h = aw, aw / img_ar else w, h = ah * img_ar, ah end
+  local ox, oy = x1 + (bw - w) / 2, y1 + (bh - h) / 2
+  for k = 3, 1, -1 do
+    ImGui.DrawList_AddRectFilled(dl, ox - k, oy - k + 2, ox + w + k, oy + h + k + 2, 0x00000022, 4 + k)
+  end
+  ImGui.DrawList_AddImageRounded(dl, img, ox, oy, ox + w, oy + h, 0, 0, 1, 1, 0xFFFFFFFF, 3)
   return true
 end
 
@@ -1059,7 +1180,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   -- image
   local ix2, iy2 = x + w, y + img_h
   local img = get_image(p)
-  if not (img and draw_image(dl, img, x, y, ix2, iy2)) then
+  if not (img and draw_image(dl, p, img, x, y, ix2, iy2)) then
     ImGui.DrawList_AddRectFilled(dl, x, y, ix2, iy2, with_alpha(s.col_text, 0.04), 8, ImGui.DrawFlags_RoundCornersTop)
     local hint = p.shot and '' or 'No screenshot'
     local tw = ImGui.CalcTextSize(ctx, hint)
@@ -1709,9 +1830,9 @@ local function draw_settings_modal()
   ImGui.SetNextItemWidth(ctx, W); _, s.tile_spacing = ImGui.SliderInt(ctx, 'Tile spacing', s.tile_spacing, 4, 32)
   ImGui.SetNextItemWidth(ctx, W); _, s.label_lines = ImGui.SliderInt(ctx, 'Label lines', s.label_lines, 1, 4)
   ImGui.SetNextItemWidth(ctx, W); _, s.font_size = ImGui.SliderInt(ctx, 'Font size', s.font_size, 11, 22)
-  if ImGui.RadioButton(ctx, 'Crop images to fill', s.image_fill) then s.image_fill = true end
+  if ImGui.RadioButton(ctx, 'Whole image on blurred background', s.image_style ~= 'fill') then s.image_style = 'blur' end
   ImGui.SameLine(ctx)
-  if ImGui.RadioButton(ctx, 'Fit whole image', not s.image_fill) then s.image_fill = false end
+  if ImGui.RadioButton(ctx, 'Crop to fill', s.image_style == 'fill') then s.image_style = 'fill' end
   _, s.show_type_badge = ImGui.Checkbox(ctx, 'Show plugin type badge (VST3, AU...)', s.show_type_badge)
 
   ImGui.SeparatorText(ctx, 'Window')
