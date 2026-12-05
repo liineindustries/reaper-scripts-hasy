@@ -1,19 +1,44 @@
-# Plugin Picker
+# hasy's REAPER scripts
 
-A Studio One–style visual plugin picker for REAPER. Personal use.
+ReaScripts for REAPER, installable with [ReaPack](https://reapack.com).
 
-## Requirements
+## Install with ReaPack
+
+1. In REAPER: **Extensions → ReaPack → Import repositories…**
+2. Paste this URL and click OK:
+
+   ```
+   https://github.com/liineindustries/reaper-scripts-hasy/raw/main/index.xml
+   ```
+
+3. **Extensions → ReaPack → Browse packages**, search for "hasy", and install.
+
+Updates arrive with **Extensions → ReaPack → Synchronize packages**.
+
+## Scripts
+
+| Category | Script | What it does |
+| --- | --- | --- |
+| FX | [Plugin Picker](#plugin-picker) | Studio One–style visual plugin browser |
+
+---
+
+## Plugin Picker
+
+`FX/hasy_Plugin Picker.lua`: a Studio One–style visual plugin picker.
+
+### Requirements
 
 - ReaImGui 0.10+ (ReaPack → ReaTeam Extensions)
 - js_ReaScriptAPI (for screenshots)
 - macOS: give REAPER **Screen Recording** permission (System Settings → Privacy & Security) so screenshots work.
 
-## Install
+### Setup
 
-Actions → New action → Load ReaScript… → `hasy_Plugin Picker.lua`, then bind it to a key.
+After installing with ReaPack, find **Script: hasy_Plugin Picker.lua** in the Actions list and bind it to a key.
 Running the action again while the picker is open closes it.
 
-## Use
+### Use
 
 - **Add Plugin**: pick the plugins you actually use from the installed list (click to add or remove).
   New plugins get a screenshot automatically (can be turned off). If a group tab is open, new plugins join that group.
@@ -31,7 +56,15 @@ Running the action again while the picker is open closes it.
 - **Edit**: create, rename and delete groups; drag the `≡` handle on a row to reorder.
 - **Settings**: tile size, image size, colors, window size, behaviour, batch screenshot capture.
 
-## Data
+### Data
 
 Stored in `<REAPER resource path>/Data/hasy_PluginPicker/`:
 `library.lua` (plugins, groups, order), `settings.lua`, `screenshots/`.
+Your library and screenshots are not part of the script, so updating or reinstalling keeps them.
+
+---
+
+## Releasing an update (for me)
+
+1. Bump `@version` in the script header and add a `@changelog` line.
+2. Commit, then run `reapack-index --commit` and `git push`.

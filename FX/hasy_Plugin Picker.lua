@@ -1,6 +1,9 @@
 -- @description Plugin Picker - visual plugin browser (Studio One style)
 -- @author hasy
 -- @version 0.1.0
+-- @changelog
+--   First ReaPack release.
+-- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
 --   Requires ReaImGui 0.10+ and js_ReaScriptAPI (for screenshots).
