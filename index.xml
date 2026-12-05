@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="8a778a98fdc673739b5cd024451f0eecc7c2cc8d">
+<index version="1" name="hasy Scripts" commit="e7cf680fb62dabfb60086a7f3688cd348e9548d6">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -52,6 +52,10 @@ More reliable captures: the plugin window is centered on screen and brought to t
       <version name="0.2.2" author="Hasy Miller" time="2026-12-05T11:24:23Z">
         <changelog><![CDATA[macOS: screenshots capture the plugin window itself, so moving the mouse or other windows can't spoil the shot.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/8a778a98fdc673739b5cd024451f0eecc7c2cc8d/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.2.3" author="Hasy Miller" time="2026-12-05T11:37:13Z">
+        <changelog><![CDATA[Tiles show a small pill with their group, so plugins without a group are easy to spot (can be turned off in Settings).]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/e7cf680fb62dabfb60086a7f3688cd348e9548d6/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
