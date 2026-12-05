@@ -442,14 +442,14 @@ local function drop_target_under_mouse()
   return nil
 end
 
-local function add_plugin_to_group(p, g)
-  if has_group(p, g) then
-    toast(p.label .. ' is already in ' .. g .. '.')
-    return
-  end
-  p.groups[#p.groups + 1] = g
+local REMOVE_COLOR = 0xFF7A6EFF
+
+-- Dropping a tile on a group tab adds it, or removes it if it's already in that group.
+local function toggle_plugin_group(p, g)
+  local removing = has_group(p, g)
+  toggle_group(p, g)
   save_lib()
-  toast(p.label .. ' added to ' .. g .. '.')
+  toast(p.label .. (removing and ' removed from ' or ' added to ') .. g .. '.')
 end
 
 -- Group tab (recorded by draw_tabs this frame) under the mouse, if any.
@@ -473,7 +473,7 @@ local function handle_track_drag()
       ImGui.Text(ctx, p.label)
       if group then
         if has_group(p, group) then
-          ImGui.TextDisabled(ctx, 'Already in ' .. group)
+          ImGui.TextColored(ctx, REMOVE_COLOR, '-> Remove from group: ' .. group)
         else
           ImGui.TextColored(ctx, settings.col_accent, '-> Add to group: ' .. group)
         end
@@ -489,7 +489,7 @@ local function handle_track_drag()
   -- mouse released: drop
   state.track_drag = nil
   if group then
-    add_plugin_to_group(p, group) -- the picker stays open
+    toggle_plugin_group(p, group) -- the picker stays open
     return
   end
   if not target then return end
@@ -1130,14 +1130,15 @@ local function draw_tabs()
       if state.track_drag then
         local mx, my = ImGui.GetMousePos(ctx)
         if mx >= x1 and mx <= x2 and my >= y1 and my <= y2 then
-          ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, settings.col_accent, 6, 0, 2)
+          local col = has_group(state.track_drag, e.group) and REMOVE_COLOR or settings.col_accent
+          ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, col, 6, 0, 2)
         end
       end
       -- Cmd/Ctrl+drag (ImGui drag and drop)
       if ImGui.BeginDragDropTarget(ctx) then
         local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
         local p = rv and lib_index[payload]
-        if p then add_plugin_to_group(p, e.group) end
+        if p then toggle_plugin_group(p, e.group) end
         ImGui.EndDragDropTarget(ctx)
       end
     end
