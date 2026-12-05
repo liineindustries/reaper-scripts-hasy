@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="d7495ff05f281201002f769609928632d01f185a">
+<index version="1" name="hasy Scripts" commit="3ac21b9211d5cb9ce2bded1f6da47da6e0576cd2">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -52,6 +52,11 @@ Screenshots wait for the plugin window to finish loading and retry blank capture
       <version name="0.1.1" author="Hasy Miller" time="2026-12-05T04:38:29Z">
         <changelog><![CDATA[Fix "Missing EndChild()" error when adding a folder: the folder picker now opens between frames.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/0d8c8138a7a50b6ca0459311563546c4303492ec/Media/Hasy_SampleBrowser.lua</source>
+      </version>
+      <version name="0.1.2" author="Hasy Miller" time="2026-12-05T04:42:24Z">
+        <changelog><![CDATA[If a frame fails, the real error is now shown in the REAPER console and saved to error.log.
+Fix the spacing between folder icons and names in the sidebar.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/3c71c512c38cd7e8bf11c55c5fed6133510953d7/Media/Hasy_SampleBrowser.lua</source>
       </version>
     </reapack>
   </category>
