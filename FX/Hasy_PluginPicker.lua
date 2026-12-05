@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.1.1
+-- @version 0.1.2
 -- @changelog
---   Code cleanup (no functional changes).
+--   Added "Created by Hasy Miller" to the footer.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.1.1'
+local VERSION = '0.1.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1307,7 +1307,11 @@ local function draw_footer(n_shown)
   local settings_w = button_width('Settings')
   local count = ('%d / %d'):format(n_shown, #lib.plugins)
   local count_w = ImGui.CalcTextSize(ctx, count)
-  local text_max = avail - settings_w - count_w - sp * 3
+  local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
+  local credit_w = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
+  local credit_gap = 20
+  local credit_x = start_x + avail - settings_w - count_w - sp * 2 - credit_gap - credit_w
+  local text_max = credit_x - start_x - credit_gap
 
   local text, col
   if state.toast and r.time_precise() - state.toast_t < 5 then
@@ -1324,6 +1328,11 @@ local function draw_footer(n_shown)
   ImGui.PushClipRect(ctx, cx, cy, cx + text_max, cy + ImGui.GetFrameHeight(ctx), true)
   ImGui.TextColored(ctx, col, text)
   ImGui.PopClipRect(ctx)
+
+  ImGui.SameLine(ctx, credit_x)
+  ImGui.TextDisabled(ctx, credit_pre)
+  ImGui.SameLine(ctx, 0, 0)
+  ImGui.TextColored(ctx, settings.col_accent, credit_name)
 
   ImGui.SameLine(ctx, start_x + avail - settings_w - count_w - sp)
   ImGui.TextDisabled(ctx, count)
