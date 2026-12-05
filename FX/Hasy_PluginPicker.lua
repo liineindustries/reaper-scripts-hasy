@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.4
+-- @version 0.2.5
 -- @changelog
---   Toolbar buttons (including macros that run the picker) now turn off when the window closes.
+--   Fixed: running the action again closes the picker instead of opening a second one.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.4'
+local VERSION = '0.2.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2094,7 +2094,9 @@ end
 -- toolbar so buttons for custom actions (macros) that run it update too.
 local _, _, ACTION_SECTION, ACTION_CMD = r.get_action_context()
 local function set_toggle(on)
-  if r.set_action_options then r.set_action_options(on and 4 or 8) end
+  -- 1 = running the action again closes the picker; each call replaces the
+  -- options, so it must be passed together with 4 (on)
+  if r.set_action_options then r.set_action_options(on and (1 | 4) or 8) end
   if ACTION_CMD and ACTION_CMD > 0 then
     r.SetToggleCommandState(ACTION_SECTION, ACTION_CMD, on and 1 or 0)
     r.RefreshToolbar2(ACTION_SECTION, ACTION_CMD)
@@ -2134,7 +2136,6 @@ local function on_exit()
 end
 
 -- Running the action again while it's open closes it (toggle).
-if r.set_action_options then r.set_action_options(1) end
 set_toggle(true)
 r.atexit(on_exit)
 r.defer(loop)
