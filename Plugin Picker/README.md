@@ -21,10 +21,11 @@ Running the action again while the picker is open closes it.
   `Opt/Alt+click`: insert on selected items (take FX). `Shift+click`: keep the picker open.
 - **Drag a tile onto a track** (arrange, TCP or mixer) to insert it there, or onto a media item to add it as take FX.
   A tooltip shows the drop target while you drag. Hold `Shift` when releasing to keep the picker open.
+- **Drag a tile onto a group tab** to add it to that group (the picker stays open).
 - **Keyboard**: type to search, arrows to move, `Enter` to insert, `Tab`/`Shift+Tab` to switch group, `Esc` to close.
 - **Search**: words are matched together; `!comp` filters to groups starting with "comp".
 - **Right-click a tile**: groups, rename, capture screenshot (auto or manual), image from file, remove.
-- **Cmd/Ctrl+drag**: reorder tiles, or drop a tile on a group tab to add it to that group.
+- **Cmd/Ctrl+drag**: reorder tiles.
 - **Edit**: create, rename, reorder and delete groups.
 - **Settings**: tile size, image size, colors, window size, behaviour, batch screenshot capture.
 

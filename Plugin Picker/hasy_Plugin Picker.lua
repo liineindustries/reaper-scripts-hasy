@@ -233,7 +233,8 @@ local state = {
   apply_size = false,
   refocus = false,
   dragging = nil,   -- tile being reordered (Cmd/Ctrl+drag)
-  track_drag = nil, -- plugin being dragged out onto a track/item (plain drag)
+  track_drag = nil, -- plugin being dragged (plain drag) onto a track, item or group tab
+  tab_rects = {},   -- group tab rects from this frame: { group, x1, y1, x2, y2 }
   win_rect = nil,
   toast = nil, toast_t = 0,
   add_query = '', add_type = 'All', add_hide = false, add_open = false, added_now = {},
@@ -441,20 +442,45 @@ local function drop_target_under_mouse()
   return nil
 end
 
+local function add_plugin_to_group(p, g)
+  if has_group(p, g) then
+    toast(p.label .. ' is already in ' .. g .. '.')
+    return
+  end
+  p.groups[#p.groups + 1] = g
+  save_lib()
+  toast(p.label .. ' added to ' .. g .. '.')
+end
+
+-- Group tab (recorded by draw_tabs this frame) under the mouse, if any.
+local function group_tab_under_mouse()
+  local mx, my = ImGui.GetMousePos(ctx)
+  for _, t in ipairs(state.tab_rects or {}) do
+    if mx >= t[2] and mx <= t[4] and my >= t[3] and my <= t[5] then return t[1] end
+  end
+end
+
 local function handle_track_drag()
   local p = state.track_drag
   if not p then return end
-  local target = drop_target_under_mouse()
+  local group = group_tab_under_mouse()
+  local target = not group and drop_target_under_mouse()
   -- the real OS button state is more reliable once the mouse has left our window
   local down = ImGui.IsMouseDown(ctx, 0)
   if r.JS_Mouse_GetState then down = (r.JS_Mouse_GetState(1) & 1) == 1 end
   if down then
     if ImGui.BeginTooltip(ctx) then
       ImGui.Text(ctx, p.label)
-      if target then
+      if group then
+        if has_group(p, group) then
+          ImGui.TextDisabled(ctx, 'Already in ' .. group)
+        else
+          ImGui.TextColored(ctx, settings.col_accent, '-> Add to group: ' .. group)
+        end
+      elseif target then
         ImGui.TextColored(ctx, settings.col_accent, '-> ' .. target.label)
       else
-        ImGui.TextDisabled(ctx, 'Drop on a track or item')
+        ImGui.TextDisabled(ctx, 'Drop on a track, item or group')
       end
       ImGui.EndTooltip(ctx)
     end
@@ -462,6 +488,10 @@ local function handle_track_drag()
   end
   -- mouse released: drop
   state.track_drag = nil
+  if group then
+    add_plugin_to_group(p, group) -- the picker stays open
+    return
+  end
   if not target then return end
   local ok = insert_plugin(p, target.kind == 'take' and 'takes' or 'tracks', { target.obj })
   close_after_insert(ok)
@@ -1072,6 +1102,7 @@ local function draw_tabs()
   local entries = { { label = 'All', group = nil } }
   for _, g in ipairs(lib.groups) do entries[#entries + 1] = { label = g, group = g } end
 
+  state.tab_rects = {}
   local line_x = start_x
   for i, e in ipairs(entries) do
     local w = button_width(e.label)
@@ -1091,15 +1122,24 @@ local function draw_tabs()
       state.sel = 1
     end
     -- drop a tile on a group tab to add it to that group
-    if e.group and ImGui.BeginDragDropTarget(ctx) then
-      local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
-      local p = rv and lib_index[payload]
-      if p and not has_group(p, e.group) then
-        toggle_group(p, e.group)
-        save_lib()
-        toast(p.label .. ' added to ' .. e.group .. '.')
+    if e.group then
+      local x1, y1 = ImGui.GetItemRectMin(ctx)
+      local x2, y2 = ImGui.GetItemRectMax(ctx)
+      state.tab_rects[#state.tab_rects + 1] = { e.group, x1, y1, x2, y2 }
+      -- plain drag (handled by handle_track_drag): highlight the tab under the mouse
+      if state.track_drag then
+        local mx, my = ImGui.GetMousePos(ctx)
+        if mx >= x1 and mx <= x2 and my >= y1 and my <= y2 then
+          ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, settings.col_accent, 6, 0, 2)
+        end
       end
-      ImGui.EndDragDropTarget(ctx)
+      -- Cmd/Ctrl+drag (ImGui drag and drop)
+      if ImGui.BeginDragDropTarget(ctx) then
+        local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
+        local p = rv and lib_index[payload]
+        if p then add_plugin_to_group(p, e.group) end
+        ImGui.EndDragDropTarget(ctx)
+      end
     end
   end
 end
@@ -1173,9 +1213,9 @@ local function draw_footer(n_shown)
     text, col = state.toast, settings.col_accent
   else
     col = with_alpha(settings.col_text, 0.45)
-    local long = ('Enter insert  |  Drag to a track/item  |  %s+click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
+    local long = ('Enter insert  |  Drag to a track, item or group  |  %s+click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
       :format(ALT_NAME, MOD_NAME)
-    local short = ('Drag to a track  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
+    local short = ('Drag to a track or group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
     text = ImGui.CalcTextSize(ctx, long) <= text_max and long or short
   end
   ImGui.AlignTextToFramePadding(ctx)
