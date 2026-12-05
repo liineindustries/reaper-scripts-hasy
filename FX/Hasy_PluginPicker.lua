@@ -1,8 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.1.2
+-- @version 0.1.3
 -- @changelog
---   Added "Created by Hasy Miller" to the footer.
+--   Clicking a plugin in Add Plugin now adds it and closes the list (Shift/Cmd+click adds several).
+--   Screenshots wait for the plugin window to finish loading and retry blank captures.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.1.2'
+local VERSION = '0.1.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -662,6 +663,32 @@ local function find_plugin_view(hwnd)
   return hwnd
 end
 
+-- True when a saved capture is (almost) a single flat color: the plugin hadn't
+-- drawn its interface yet, or the GPU-drawn view couldn't be read.
+local function image_looks_blank(path)
+  if not (r.JS_LICE_LoadPNG and r.JS_LICE_GetPixel) then return false end
+  local bmp = r.JS_LICE_LoadPNG(path)
+  if not bmp then return false end
+  local w, h = r.JS_LICE_GetWidth(bmp), r.JS_LICE_GetHeight(bmp)
+  local lo, hi = 255, 0
+  local N = 14
+  for i = 1, N do
+    for j = 1, N do
+      local px = r.JS_LICE_GetPixel(bmp, math.floor(w * i / (N + 1)), math.floor(h * j / (N + 1)))
+      local lum = (((px >> 16) & 0xFF) * 3 + ((px >> 8) & 0xFF) * 6 + (px & 0xFF)) // 10
+      if lum < lo then lo = lum end
+      if lum > hi then hi = lum end
+    end
+  end
+  r.JS_LICE_DestroyBitmap(bmp)
+  return hi - lo < 10
+end
+
+local function view_rect(hwnd)
+  local _, l, t, rr, b = r.JS_Window_GetClientRect(find_plugin_view(hwnd))
+  return l, t, rr, b
+end
+
 local function capture_window(hwnd, path)
   local view = find_plugin_view(hwnd)
   local crop = math.floor(settings.capture_crop_top)
@@ -688,6 +715,13 @@ local function capture_window(hwnd, path)
   r.JS_GDI_Blit(r.JS_LICE_GetDC(bmp), 0, 0, src_dc, 0, crop, w, h)
   r.JS_GDI_ReleaseDC(view, src_dc)
   r.JS_LICE_WritePNG(path, bmp, false)
+  -- GPU-drawn plugin views often read back black through the window; grab the screen instead
+  if image_looks_blank(path) and r.JS_GDI_GetScreenDC then
+    local screen_dc = r.JS_GDI_GetScreenDC()
+    r.JS_GDI_Blit(r.JS_LICE_GetDC(bmp), 0, 0, screen_dc, l, t + crop, w, h)
+    r.JS_GDI_ReleaseDC(nil, screen_dc)
+    r.JS_LICE_WritePNG(path, bmp, false)
+  end
   r.JS_LICE_DestroyBitmap(bmp)
   return file_exists(path)
 end
@@ -755,6 +789,9 @@ local function capture_fail_current(reason)
   cap.done = cap.done + 1
 end
 
+local STABLE_TIME = 0.6          -- view size must hold this long before capturing
+local BLANK_RETRY_TIMEOUT = 12   -- keep retrying blank captures for this long
+
 local function process_capture()
   if not cap then return end
   if cap.cancel then
@@ -783,9 +820,16 @@ local function process_capture()
   cur.t_win = cur.t_win or now
 
   if not cur.shooting then
+    -- some plugins (Waves...) load their interface late and resize the window:
+    -- only shoot once the view has kept the same size for a moment
+    local l, t, rr, b = view_rect(hwnd)
+    local key = ('%d,%d,%d,%d'):format(l, t, rr, b)
+    if key ~= cur.rect_key then cur.rect_key, cur.stable_since = key, now end
     local ready
     if cap.mode == 'auto' then
       ready = now - cur.t_win >= settings.capture_delay
+        and now - cur.stable_since >= STABLE_TIME
+        and now >= (cur.retry_at or 0)
     else
       ready = cap.request
     end
@@ -800,10 +844,20 @@ local function process_capture()
   cap.hide_frames = cap.hide_frames - 1
   if cap.hide_frames > 0 then return end
   local fname = shot_filename(cur.p)
+  local path = SHOT_DIR .. '/' .. fname
   forget_image(cur.p)
-  if capture_window(hwnd, SHOT_DIR .. '/' .. fname) then
+  if capture_window(hwnd, path) then
+    -- still blank? the interface probably hasn't finished drawing: try again shortly
+    if cap.mode == 'auto' and image_looks_blank(path) and now - cur.t_win < BLANK_RETRY_TIMEOUT then
+      cur.shooting = false
+      cur.retry_at = now + 1
+      return
+    end
     cur.p.shot = fname
     save_lib()
+    if image_looks_blank(path) then
+      cap.failed[#cap.failed + 1] = cur.p.label .. ' (looks blank, try a manual capture)'
+    end
     capture_close_current()
     cap.done = cap.done + 1
   else
@@ -1412,7 +1466,15 @@ local function draw_add_modal(win_w, win_h)
           local fx = list[i]
           local p = lib_index[fx.name]
           if ImGui.Selectable(ctx, fx.name .. '##' .. i, p ~= nil) then
-            if p then remove_plugin(p) else add_plugin(fx.name) end
+            if p then
+              remove_plugin(p)
+            else
+              add_plugin(fx.name)
+              -- plain click: add and close (the screenshot starts right away);
+              -- Shift or Cmd/Ctrl+click: keep the list open to add several
+              local multi = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) or ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl)
+              if not multi then ImGui.CloseCurrentPopup(ctx) end
+            end
           end
         end
       end
@@ -1420,7 +1482,8 @@ local function draw_add_modal(win_w, win_h)
     ImGui.EndChild(ctx)
 
     ImGui.AlignTextToFramePadding(ctx)
-    ImGui.TextDisabled(ctx, ('%d shown  |  %d in picker  |  click to add or remove'):format(#list, #lib.plugins))
+    ImGui.TextDisabled(ctx, ('%d shown  |  %d in picker  |  click: add  |  Shift/%s+click: add several  |  click an added one to remove')
+      :format(#list, #lib.plugins, MOD_NAME))
     ImGui.SameLine(ctx)
     _, settings.capture_on_add = ImGui.Checkbox(ctx, 'Capture screenshots for new plugins', settings.capture_on_add)
     local close_w, rescan_w = button_width('Close'), button_width('Rescan')

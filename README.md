@@ -62,8 +62,8 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 1. Install **Hasy_PluginPicker** with ReaPack (see [Install](#install)).
 2. In **Actions**, find **Script: Hasy_PluginPicker.lua** and give it a shortcut.
    Pressing the shortcut again closes the picker.
-3. Click **Add Plugin** and choose the plugins you actually use.
-   Each one gets a screenshot automatically.
+3. Click **Add Plugin** and click a plugin to add it. The list closes and its screenshot is taken automatically.
+   Hold **Shift** or **Cmd/Ctrl** while clicking to add several at once.
 
 ### 🖱️ Mouse
 
