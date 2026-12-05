@@ -1,9 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.1.3
+-- @version 0.1.4
 -- @changelog
---   Clicking a plugin in Add Plugin now adds it and closes the list (Shift/Cmd+click adds several).
---   Screenshots wait for the plugin window to finish loading and retry blank captures.
+--   Add Plugin: a single click only selects. Double-click or press Add to add a plugin.
+--   Plugins already in the picker are marked "added" and can be removed with the Remove button.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.1.3'
+local VERSION = '0.1.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -244,7 +244,7 @@ local state = {
   tab_rects = {},   -- group tab rects from this frame: { group, x1, y1, x2, y2 }
   win_rect = nil,
   toast = nil, toast_t = 0,
-  add_query = '', add_type = 'All', add_hide = false, add_open = false, added_now = {},
+  add_query = '', add_type = 'All', add_hide = false, add_open = false, added_now = {}, add_sel = nil,
   group_edit = {}, new_group = '',
 }
 
@@ -1440,6 +1440,7 @@ local function draw_add_modal(win_w, win_h)
     installed = installed or scan_installed()
     state.add_focus = true
     state.added_now = {}
+    state.add_sel = nil
     ImGui.OpenPopup(ctx, 'Add plugins')
   end
   ImGui.SetNextWindowSize(ctx, math.max(480, win_w - 120), math.max(360, win_h - 120), ImGui.Cond_Appearing)
@@ -1447,8 +1448,9 @@ local function draw_add_modal(win_w, win_h)
     state.add_open = true
     if state.add_focus then ImGui.SetKeyboardFocusHere(ctx); state.add_focus = false end
     ImGui.SetNextItemWidth(ctx, -1)
-    local _
-    _, state.add_query = ImGui.InputTextWithHint(ctx, '##addsearch', 'Filter installed plugins...', state.add_query)
+    local _, query_changed
+    query_changed, state.add_query = ImGui.InputTextWithHint(ctx, '##addsearch', 'Filter installed plugins...', state.add_query)
+    if query_changed then state.add_sel = nil end
     for i, t in ipairs(TYPE_FILTERS) do
       if i > 1 then ImGui.SameLine(ctx) end
       if ImGui.RadioButton(ctx, t, state.add_type == t) then state.add_type = t end
@@ -1456,39 +1458,67 @@ local function draw_add_modal(win_w, win_h)
     ImGui.SameLine(ctx, 0, 24)
     _, state.add_hide = ImGui.Checkbox(ctx, 'Hide added', state.add_hide)
 
+    -- Add or remove the selected plugin. Adding closes the list unless
+    -- Shift or Cmd/Ctrl is held; removing keeps it open.
+    local function apply_selected()
+      local name = state.add_sel
+      if not name then return end
+      local p = lib_index[name]
+      if p then
+        remove_plugin(p)
+      else
+        add_plugin(name)
+        local multi = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) or ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl)
+        if not multi then ImGui.CloseCurrentPopup(ctx) end
+      end
+    end
+
     local list = filtered_installed()
     local footer_h = ImGui.GetFrameHeightWithSpacing(ctx) + 8
+    local added_w = ImGui.CalcTextSize(ctx, 'added')
     if ImGui.BeginChild(ctx, '##addlist', 0, -footer_h, ImGui.ChildFlags_Borders) then
+      local row_w = ImGui.GetContentRegionAvail(ctx)
       ImGui.ListClipper_Begin(clipper, #list)
       while ImGui.ListClipper_Step(clipper) do
         local s, e = ImGui.ListClipper_GetDisplayRange(clipper)
         for i = s + 1, e do
           local fx = list[i]
           local p = lib_index[fx.name]
-          if ImGui.Selectable(ctx, fx.name .. '##' .. i, p ~= nil) then
-            if p then
-              remove_plugin(p)
-            else
-              add_plugin(fx.name)
-              -- plain click: add and close (the screenshot starts right away);
-              -- Shift or Cmd/Ctrl+click: keep the list open to add several
-              local multi = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) or ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl)
-              if not multi then ImGui.CloseCurrentPopup(ctx) end
-            end
+          -- single click only selects; double-click adds. Removing is only
+          -- done with the Remove button, so a stray double-click can't undo work.
+          if ImGui.Selectable(ctx, fx.name .. '##' .. i, state.add_sel == fx.name, ImGui.SelectableFlags_AllowDoubleClick) then
+            state.add_sel = fx.name
+            if not p and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then apply_selected() end
+          end
+          if p then
+            ImGui.SameLine(ctx, row_w - added_w - 4)
+            ImGui.TextColored(ctx, settings.col_accent, 'added')
           end
         end
       end
     end
     ImGui.EndChild(ctx)
 
+    if state.add_sel and not lib_index[state.add_sel]
+      and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter)) then
+      apply_selected()
+    end
+
     ImGui.AlignTextToFramePadding(ctx)
-    ImGui.TextDisabled(ctx, ('%d shown  |  %d in picker  |  click: add  |  Shift/%s+click: add several  |  click an added one to remove')
+    ImGui.TextDisabled(ctx, ('%d shown  |  %d in picker  |  double-click or Add: add  |  hold Shift/%s to add several')
       :format(#list, #lib.plugins, MOD_NAME))
     ImGui.SameLine(ctx)
     _, settings.capture_on_add = ImGui.Checkbox(ctx, 'Capture screenshots for new plugins', settings.capture_on_add)
+    local sel_added = state.add_sel and lib_index[state.add_sel] ~= nil
+    local action = sel_added and 'Remove' or 'Add'
+    local action_w = math.max(button_width('Add'), button_width('Remove'))
     local close_w, rescan_w = button_width('Close'), button_width('Rescan')
     local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
-    ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - close_w - rescan_w - sp - 16)
+    ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - action_w - close_w - rescan_w - sp * 2 - 16)
+    if not state.add_sel then ImGui.BeginDisabled(ctx) end
+    if ImGui.Button(ctx, action .. '##addsel', action_w, 0) then apply_selected() end
+    if not state.add_sel then ImGui.EndDisabled(ctx) end
+    ImGui.SameLine(ctx)
     if ImGui.Button(ctx, 'Rescan') then installed = scan_installed(); add_cache.key = nil end
     ImGui.SameLine(ctx)
     if ImGui.Button(ctx, 'Close') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
