@@ -1,8 +1,8 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.5
+-- @version 0.1.6
 -- @changelog
---   Fix the Auto-play button: it can be turned back on again.
+--   The preview panel only appears while an audio file is selected; otherwise the list uses the full height.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.5'
+local VERSION = '0.1.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2059,8 +2059,17 @@ local function draw_main()
         local preview_h = lh + fh * 2 + 64 + sp * 3 + 24
         if state.compact then preview_h = preview_h + lh + spy end -- details on their own line
         local _, ch = ImGui.GetContentRegionAvail(ctx)
-        draw_table(ch - preview_h - sp)
-        draw_preview_panel(preview_h)
+        -- The preview only shows while an audio file is selected; otherwise the list gets the room.
+        local sel = state.list[state.sel]
+        local show_preview = sel ~= nil and sel.kind == 'audio'
+        if show_preview and not state.preview_shown then state.scroll_to_sel = true end -- keep the row in view
+        state.preview_shown = show_preview
+        if show_preview then
+          draw_table(ch - preview_h - sp)
+          draw_preview_panel(preview_h)
+        else
+          draw_table(ch)
+        end
       end
       ImGui.EndChild(ctx)
     end
