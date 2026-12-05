@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="de8ecf5e2538dcde128aa915a3d336388c86d101">
+<index version="1" name="hasy Scripts" commit="1e5fff763c919f2a32338abbec2c28d11ca35f76">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -62,6 +62,15 @@ Fix the spacing between folder icons and names in the sidebar.]]></changelog>
         <changelog><![CDATA[Fix sidebar folders showing a number instead of their name.
 Folders in the sidebar now open with the arrow and show as selected again.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/bd664f564fa2e0a173c1bae4bc9993afd325f09a/Media/Hasy_SampleBrowser.lua</source>
+      </version>
+      <version name="0.1.4" author="Hasy Miller" time="2026-12-05T05:03:31Z">
+        <changelog><![CDATA[New layout for narrow windows (docked at the side of REAPER):
+- Folders sit above the list; drag the handle under them to resize.
+- Search gets its own row, with the filters below it.
+- The list shows name and length; search results show the folder under the name.
+- Preview controls, footer and the empty screen shrink to fit.
+The window can now be made as narrow as 260 px.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/cdc983a68cb2a4d5611c1f67c33740ee8aa3883c/Media/Hasy_SampleBrowser.lua</source>
       </version>
     </reapack>
   </category>
