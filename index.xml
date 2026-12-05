@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="fa628affe48752132c6b86af686b8953f54ec7db">
+<index version="1" name="hasy Scripts" commit="92b4ac910ab00adf7ff26bfb1772accc0258551b">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -29,6 +29,25 @@
         <changelog><![CDATA[Clicking a plugin in Add Plugin now adds it and closes the list (Shift/Cmd+click adds several).
 Screenshots wait for the plugin window to finish loading and retry blank captures.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/fa628affe48752132c6b86af686b8953f54ec7db/FX/Hasy_PluginPicker.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <category name="Media">
+    <reapack name="Hasy_SampleBrowser.lua" type="script" desc="Sample Browser - organized sample library with waveform preview">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 A clean sample browser for REAPER. Add the folders where you keep your samples, browse them in a folder tree, search across everything, preview with a waveform and drag samples onto tracks.\par}
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 Requires ReaImGui 0.10+. Previewing needs the SWS extension.\par}
+}
+]]></description>
+        <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub</link>
+      </metadata>
+      <version name="0.1.0" author="Hasy Miller" time="2026-12-05T03:04:03Z">
+        <changelog><![CDATA[First release.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/e85abe3d99dc581fb3a700559ad4e12e21d0c1cf/Media/Hasy_SampleBrowser.lua</source>
       </version>
     </reapack>
   </category>
