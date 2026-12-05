@@ -45,13 +45,13 @@ To get updates later, run **Extensions → ReaPack → Synchronize packages**.
   <img src="docs/images/plugin-picker.webp" alt="Plugin Picker window: search bar, group tabs and a grid of plugin screenshots" width="820">
 </p>
 
-Pick plugins by sight instead of by name. Type a few letters, spot the plugin in the grid, and click to insert it.
+Pick plugins by sight instead of by name. Type a few letters, spot the plugin in the grid, and double-click to insert it.
 
 ### ✨ Features
 
 | | |
 | --- | --- |
-| ⚡ **Fast** | Opens at the mouse with the cursor already in the search box. Type, click, done. |
+| ⚡ **Fast** | Opens at the mouse with the cursor already in the search box. Type, double-click, done. |
 | 🖼️ **Screenshots** | Every plugin gets a picture of its whole interface, captured automatically or by hand, and shown centered over a blurred copy of itself. |
 | 🗂️ **Groups** | Sort plugins into groups like *Equalizer*, *Compressor* or *Reverbs*, then switch with a click or `Tab`. |
 | 🧹 **No clutter** | Only the plugins you add appear, not everything REAPER found when scanning. |
@@ -70,9 +70,10 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 
 | Action | Result |
 | --- | --- |
-| **Click** a tile | Insert on the selected tracks (or the last touched track) |
-| **Opt/Alt + click** | Insert on the selected media items (take FX) |
-| **Shift + click** | Insert and keep the picker open |
+| **Click** a tile | Select it |
+| **Double-click** a tile | Insert on the selected tracks (or the last touched track) |
+| **Opt/Alt + double-click** | Insert on the selected media items (take FX) |
+| **Shift + double-click** | Insert and keep the picker open |
 | **Drag** a tile onto a track | Insert on that track (arrange, track panel or mixer) |
 | **Drag** a tile onto a media item | Insert as take FX on that item |
 | **Drag** a tile onto a group tab | Add it to the group, or remove it if it's already there (red outline) |

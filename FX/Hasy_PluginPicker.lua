@@ -1,21 +1,19 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.0
+-- @version 0.2.1
 -- @changelog
---   Screenshots show the whole plugin interface, centered over a blurred copy of itself that fills the tile.
---   New image style setting: whole image on blurred background (default) or crop to fill.
---   More reliable captures: the plugin window is centered on screen and brought to the front before the shot.
+--   Double-click a tile to insert the plugin. A single click only selects it.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
 --   Requires ReaImGui 0.10+ and js_ReaScriptAPI (for screenshots).
 --
---   Click a tile to insert the plugin on the selected tracks.
---   Opt/Alt+click inserts on the selected items (take FX), Shift+click keeps the picker open.
+--   Double-click a tile to insert the plugin on the selected tracks.
+--   Opt/Alt+double-click inserts on the selected items (take FX), Shift+double-click keeps the picker open.
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.0'
+local VERSION = '0.2.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1152,7 +1150,9 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
     state.track_drag = p
   end
 
-  if clicked and not reorder_mod and not state.track_drag then
+  -- single click selects, double-click inserts (a stray click can't add a plugin)
+  if clicked and not reorder_mod and not state.track_drag then state.sel = i end
+  if hovered and not reorder_mod and not state.track_drag and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
     state.sel = i
     activate_plugin(p)
   end
@@ -1492,9 +1492,9 @@ local function draw_footer(n_shown)
     text, col = state.toast, settings.col_accent
   else
     col = with_alpha(settings.col_text, 0.45)
-    local long = ('Enter insert  |  Drag to a track, item or group  |  %s+click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
+    local long = ('Double-click/Enter: insert  |  Drag to a track, item or group  |  %s+double-click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
       :format(ALT_NAME, MOD_NAME)
-    local short = ('Drag to a track or group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
+    local short = ('Double-click: insert  |  Drag to a track or group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
     text = ImGui.CalcTextSize(ctx, long) <= text_max and long or short
   end
   ImGui.AlignTextToFramePadding(ctx)
