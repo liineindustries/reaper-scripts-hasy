@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="79cf1310a170aaf171d4887aba3bd63636f86f2b">
+<index version="1" name="hasy Scripts" commit="a11269cb61f77840e21ad130d0f54574507a95cd">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -75,6 +75,10 @@ The window can now be made as narrow as 260 px.]]></changelog>
       <version name="0.1.5" author="Hasy Miller" time="2026-12-05T05:10:09Z">
         <changelog><![CDATA[Fix the Auto-play button: it can be turned back on again.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/c65bb5e2ce40ed4f94b02ae0b8d9b0e53887cfa6/Media/Hasy_SampleBrowser.lua</source>
+      </version>
+      <version name="0.1.6" author="Hasy Miller" time="2026-12-05T05:27:10Z">
+        <changelog><![CDATA[The preview panel only appears while an audio file is selected; otherwise the list uses the full height.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/a2f5354d2d5815f0a1b0c125221ecbf5ddbc3bff/Media/Hasy_SampleBrowser.lua</source>
       </version>
     </reapack>
   </category>
