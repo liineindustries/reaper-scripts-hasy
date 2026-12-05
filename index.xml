@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="b8ae67f9133ea1e4d290536b0643ce9150eda05d">
+<index version="1" name="hasy Scripts" commit="6ddaf3f57db0a847bb69c6599ed94508b36a9e8b">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -20,6 +20,10 @@
       <version name="0.1.1" author="Hasy Miller" time="2026-12-05T02:35:30Z">
         <changelog><![CDATA[Code cleanup (no functional changes).]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/b8ae67f9133ea1e4d290536b0643ce9150eda05d/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.1.2" author="Hasy Miller" time="2026-12-05T02:43:09Z">
+        <changelog><![CDATA[Added "Created by Hasy Miller" to the footer.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/6ddaf3f57db0a847bb69c6599ed94508b36a9e8b/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
