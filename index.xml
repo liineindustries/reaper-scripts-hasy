@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="53ae2612d8fdcba0cbb41a0f2a9d8bd88bf52fc8">
+<index version="1" name="hasy Scripts" commit="f51c7865957c5365e6dad16092d2f18a8cdd9157">
   <category name="FX">
-    <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser (Studio One style)">
+    <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
         <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
 {\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
@@ -13,9 +13,9 @@
 ]]></description>
         <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub</link>
       </metadata>
-      <version name="0.1.0" author="hasy" time="2026-12-05T02:22:27Z">
+      <version name="0.1.0" author="Hasy Miller" time="2026-12-05T02:22:27Z">
         <changelog><![CDATA[First ReaPack release.]]></changelog>
-        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/53ae2612d8fdcba0cbb41a0f2a9d8bd88bf52fc8/FX/Hasy_PluginPicker.lua</source>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/f51c7865957c5365e6dad16092d2f18a8cdd9157/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
