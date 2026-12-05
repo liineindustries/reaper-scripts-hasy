@@ -233,8 +233,10 @@ local state = {
   apply_size = false,
   refocus = false,
   dragging = nil,   -- tile being reordered (Cmd/Ctrl+drag)
+  reorder_target = nil, -- { name, after } where the dragged tile would land
   track_drag = nil, -- plugin being dragged (plain drag) onto a track, item or group tab
   group_drag = nil, -- group tab being dragged to reorder groups
+  modal_group_drag = nil, -- group row being dragged in the Edit groups dialog
   tab_rects = {},   -- group tab rects from this frame: { group, x1, y1, x2, y2 }
   win_rect = nil,
   toast = nil, toast_t = 0,
@@ -990,18 +992,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
     ImGui.Text(ctx, p.label)
     ImGui.EndDragDropSource(ctx)
   end
-  local drop_side
-  if ImGui.BeginDragDropTarget(ctx) then
-    local flags = ImGui.DragDropFlags_AcceptBeforeDelivery | ImGui.DragDropFlags_AcceptNoDrawDefaultRect
-    local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE', flags)
-    if rv and payload ~= p.name then
-      local mx = ImGui.GetMousePos(ctx)
-      local after = mx > x + w / 2
-      drop_side = after and 1 or -1
-      if ImGui.IsMouseReleased(ctx, 0) then move_plugin(payload, p.name, after) end
-    end
-    ImGui.EndDragDropTarget(ctx)
-  end
+  -- (the drop position is worked out from the mouse in draw_grid, see draw_reorder_marker)
   if hovered and not state.dragging and not state.track_drag then
     ImGui.SetItemTooltip(ctx, p.name .. (#p.groups > 0 and ('\nGroups: ' .. table.concat(p.groups, ', ')) or ''))
   end
@@ -1036,9 +1027,9 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   if i == state.sel then
     ImGui.DrawList_AddRect(dl, x, y, x + w, y + h, s.col_accent, 8, 0, 2)
   end
-  if drop_side then
-    local lx = drop_side < 0 and (x - s.tile_spacing / 2) or (x + w + s.tile_spacing / 2)
-    ImGui.DrawList_AddLine(dl, lx, y, lx, y + h, s.col_accent, 3)
+  if state.dragging == p.name then -- the tile being moved
+    ImGui.DrawList_AddRectFilled(dl, x, y, x + w, y + h, with_alpha(s.col_bg, 0.65), 8)
+    ImGui.DrawList_AddRect(dl, x, y, x + w, y + h, with_alpha(s.col_accent, 0.6), 8, 0, 1.5)
   end
   ImGui.PopID(ctx)
 end
@@ -1101,6 +1092,21 @@ local function tab_button(label, selected, id)
   return pressed
 end
 
+-- A bar with round caps, drawn where a dragged tile or group will land.
+local function draw_insert_marker(dl, x1, y1, x2, y2)
+  local col = settings.col_accent
+  ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, col, 2)
+  if y2 - y1 > x2 - x1 then -- vertical
+    local cx = (x1 + x2) / 2
+    ImGui.DrawList_AddCircleFilled(dl, cx, y1, 4.5, col)
+    ImGui.DrawList_AddCircleFilled(dl, cx, y2, 4.5, col)
+  else
+    local cy = (y1 + y2) / 2
+    ImGui.DrawList_AddCircleFilled(dl, x1, cy, 4.5, col)
+    ImGui.DrawList_AddCircleFilled(dl, x2, cy, 4.5, col)
+  end
+end
+
 -- Reordering group tabs by dragging: move cursor, insertion marker, move on release.
 local function handle_group_tab_drag(sp)
   local g = state.group_drag
@@ -1115,9 +1121,13 @@ local function handle_group_tab_drag(sp)
     end
   end
   if ImGui.IsMouseDown(ctx, 0) then
+    local dl = ImGui.GetWindowDrawList(ctx)
+    for _, t in ipairs(state.tab_rects) do
+      if t[1] == g then ImGui.DrawList_AddRectFilled(dl, t[2], t[3], t[4], t[5], with_alpha(settings.col_bg, 0.6), 6) end
+    end
     if target and target ~= g then
       local lx = after and (rect[4] + sp / 2) or (rect[2] - sp / 2)
-      ImGui.DrawList_AddLine(ImGui.GetWindowDrawList(ctx), lx, rect[3] - 2, lx, rect[5] + 2, settings.col_accent, 3)
+      draw_insert_marker(dl, lx - 2, rect[3] - 3, lx + 2, rect[5] + 3)
     end
     return
   end
@@ -1190,6 +1200,43 @@ local function draw_tabs()
   handle_group_tab_drag(sp)
 end
 
+-- While Cmd/Ctrl+dragging a tile: find where it would land from the mouse position,
+-- draw the marker, and auto-scroll near the top/bottom edge. The move itself happens
+-- on release in loop() using state.reorder_target.
+local function update_reorder_target(dl, list, g)
+  state.reorder_target = nil
+  local wx, wy = ImGui.GetWindowPos(ctx)
+  local ww, wh = ImGui.GetWindowSize(ctx)
+  local mx, my = ImGui.GetMousePos(ctx)
+  if mx < wx or mx > wx + ww or my < wy or my > wy + wh then return end
+
+  local edge = 40
+  if my < wy + edge then
+    ImGui.SetScrollY(ctx, math.max(0, ImGui.GetScrollY(ctx) - 14))
+  elseif my > wy + wh - edge then
+    ImGui.SetScrollY(ctx, ImGui.GetScrollY(ctx) + 14)
+  end
+
+  local n = #list
+  local col = math.max(0, math.min(g.cols - 1, math.floor((mx - g.ox + g.sp / 2) / (g.tw + g.sp))))
+  local row = math.max(0, math.min(g.rows - 1, math.floor((my - g.oy + g.sp / 2) / g.row_h)))
+  local i = row * g.cols + col + 1
+  local after
+  if i > n then
+    i, after = n, true
+  else
+    after = mx > g.ox + col * (g.tw + g.sp) + g.tw / 2
+  end
+  local target = list[i]
+  if not target or target.name == state.dragging then return end
+  state.reorder_target = { name = target.name, after = after }
+
+  local tx = g.ox + ((i - 1) % g.cols) * (g.tw + g.sp)
+  local ty = g.oy + ((i - 1) // g.cols) * g.row_h
+  local lx = after and (tx + g.tw + g.sp / 2) or (tx - g.sp / 2)
+  draw_insert_marker(dl, lx - 2, ty - 3, lx + 2, ty + g.tile_h + 3)
+end
+
 local function draw_grid(list, height)
   local visible = ImGui.BeginChild(ctx, '##grid', 0, height, ImGui.ChildFlags_None,
     ImGui.WindowFlags_AlwaysVerticalScrollbar)
@@ -1239,6 +1286,11 @@ local function draw_grid(list, height)
           if i > n then break end
           draw_tile(dl, list[i], i, ox + c * (tw + sp), oy + row * row_h, tw, img_h, tile_h, line_h)
         end
+      end
+      if state.dragging then
+        update_reorder_target(dl, list, {
+          ox = ox, oy = oy, sp = sp, tw = tw, cols = cols, rows = rows, row_h = row_h, tile_h = tile_h,
+        })
       end
     end
   end
@@ -1412,40 +1464,29 @@ local function draw_groups_modal()
   if ImGui.BeginPopupModal(ctx, 'Edit groups', true, ImGui.WindowFlags_AlwaysAutoResize) then
     ImGui.TextDisabled(ctx, 'Rename, reorder or delete groups. Deleting a group keeps its plugins.')
     local structural = false
+    local rows = {} -- row rects this frame: { group, x1, y1, x2, y2 }
     for i, g in ipairs(lib.groups) do
       ImGui.PushID(ctx, i)
       state.group_edit[i] = state.group_edit[i] or g
 
-      -- move handle: drag it onto another row to reorder
-      local function accept_group_drop()
-        if not ImGui.BeginDragDropTarget(ctx) then return end
-        local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_GROUP')
-        if rv and payload ~= g then
-          local _, y1 = ImGui.GetItemRectMin(ctx)
-          local _, y2 = ImGui.GetItemRectMax(ctx)
-          local _, my = ImGui.GetMousePos(ctx)
-          move_group(payload, g, my > (y1 + y2) / 2)
-          structural = true
-        end
-        ImGui.EndDragDropTarget(ctx)
-      end
+      -- move handle: drag it up or down to reorder
       ImGui.Button(ctx, '≡##grip')
+      local row_x1, row_y1 = ImGui.GetItemRectMin(ctx)
       if ImGui.IsItemHovered(ctx) or ImGui.IsItemActive(ctx) then
         ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeAll)
       end
       ImGui.SetItemTooltip(ctx, 'Drag to reorder')
       if ImGui.BeginDragDropSource(ctx) then
+        state.modal_group_drag = g
         ImGui.SetDragDropPayload(ctx, 'PP_GROUP', g)
         ImGui.Text(ctx, g)
         ImGui.EndDragDropSource(ctx)
       end
-      accept_group_drop()
       ImGui.SameLine(ctx)
 
       ImGui.SetNextItemWidth(ctx, 240)
       local rv, txt = ImGui.InputText(ctx, '##name', state.group_edit[i])
       if rv then state.group_edit[i] = txt end
-      accept_group_drop()
       if ImGui.IsItemDeactivatedAfterEdit(ctx) then
         rename_group(i, state.group_edit[i])
         state.group_edit[i] = lib.groups[i]
@@ -1469,8 +1510,47 @@ local function draw_groups_modal()
         delete_group(i)
         structural = true
       end
+      local row_x2, row_y2 = ImGui.GetItemRectMax(ctx)
+      rows[#rows + 1] = { g, row_x1, row_y1, row_x2, row_y2 }
       ImGui.PopID(ctx)
       if structural then break end
+    end
+
+    -- dragging a row: marker between rows, move on release
+    local dragged = state.modal_group_drag
+    if dragged and not structural then
+      local mx, my = ImGui.GetMousePos(ctx)
+      local target, after, r_
+      for _, row in ipairs(rows) do
+        local half_gap = 4
+        if my >= row[3] - half_gap and my <= row[5] + half_gap then
+          target, r_, after = row[1], row, my > (row[3] + row[5]) / 2
+          break
+        end
+      end
+      if not target and #rows > 0 then -- above the first / below the last row
+        if my < rows[1][3] then target, r_, after = rows[1][1], rows[1], false
+        elseif my > rows[#rows][5] then target, r_, after = rows[#rows][1], rows[#rows], true end
+      end
+      local dl = ImGui.GetWindowDrawList(ctx)
+      for _, row in ipairs(rows) do
+        if row[1] == dragged then
+          ImGui.DrawList_AddRectFilled(dl, row[2], row[3], row[4], row[5], with_alpha(settings.col_bg, 0.55), 4)
+        end
+      end
+      if ImGui.IsMouseDown(ctx, 0) then
+        ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeAll)
+        if target and target ~= dragged then
+          local ly = after and (r_[5] + 4) or (r_[3] - 4)
+          draw_insert_marker(dl, r_[2], ly - 1.5, r_[4], ly + 1.5)
+        end
+      else
+        state.modal_group_drag = nil
+        if target and target ~= dragged then
+          move_group(dragged, target, after)
+          structural = true
+        end
+      end
     end
     if structural then
       state.group_edit = {}
@@ -1689,7 +1769,12 @@ end
 local function loop()
   state.frame = state.frame + 1
   loads_this_frame = 0
-  if not ImGui.IsMouseDown(ctx, 0) then state.dragging = nil end
+  if not ImGui.IsMouseDown(ctx, 0) then
+    if state.dragging and state.reorder_target then
+      move_plugin(state.dragging, state.reorder_target.name, state.reorder_target.after)
+    end
+    state.dragging, state.reorder_target = nil, nil
+  end
 
   ImGui.PushFont(ctx, nil, settings.font_size)
   local n_colors, n_vars = push_theme()
