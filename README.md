@@ -33,6 +33,7 @@ To get updates later, run **Extensions → ReaPack → Synchronize packages**.
 | | Script | Category | What it does |
 | :-: | --- | --- | --- |
 | 🎛️ | [**Plugin Picker**](#plugin-picker) | FX | A fast, visual plugin browser with screenshots, groups and drag & drop |
+| 🎧 | [**Sample Browser**](#sample-browser) | Media | A tidy sample library with a folder tree, search, waveform preview and drag & drop |
 
 ---
 
@@ -117,6 +118,62 @@ Your plugin list, groups and screenshots are saved in:
 ```
 
 They're stored outside the script, so updating or reinstalling keeps them.
+
+---
+
+<a id="sample-browser"></a>
+
+## 🎧 Sample Browser
+
+Your sample folders, organized. Add the folders where you keep your samples once, then browse them in a folder tree, search across all of them, hear each sample with its waveform, and drag it onto a track.
+
+### ✨ Features
+
+| | |
+| --- | --- |
+| 🗂️ **Library folders** | Add your sample folders (button, or drag them in from Finder/Explorer). Rename and color each one. Nothing is copied or moved. |
+| 🌳 **Folder tree** | Folders on the left, samples on the right. No `peaks` folders, hidden files or `._` files cluttering the view. |
+| 🔎 **Search** | Search the current folder and its subfolders, or everything at once. All words must match the name or folder. |
+| 🌊 **Waveform preview** | Click a sample to hear it. Click the waveform to play from that spot. Loop and volume control. |
+| 📋 **Details** | Length, sample rate, channels and size in sortable columns. Right-click the header to hide columns. |
+| ⭐ **Favorites & recent** | Star samples to collect them, and find the ones you used lately in *Recently used*. |
+| 🖱️ **Drag & drop** | Drag a sample onto a track at the mouse position, or onto a track header to insert it at the edit cursor. |
+| 🪟 **Dockable** | Dock it in any REAPER docker, or keep it floating. |
+
+### 🚀 Getting started
+
+1. Install **Hasy_SampleBrowser** with ReaPack (see [Install](#install)).
+2. In **Actions**, find **Script: Hasy_SampleBrowser.lua** and give it a shortcut or toolbar button.
+3. Click **Add sample folder** and pick a folder with samples.
+
+### ⌨️ Keyboard
+
+| Key | Result |
+| --- | --- |
+| `↑` `↓` | Select the previous / next sample (plays it with Auto-play on) |
+| `Enter` | Insert the sample at the edit cursor, or open the folder |
+| `Space` | Play / stop |
+| `←` / `Backspace` | Parent folder |
+| `→` | Open the selected folder |
+| `Cmd/Ctrl+F` | Search |
+| `Esc` | Clear the search, or stop playback |
+
+### 📋 Requirements
+
+- **REAPER 7**
+- **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
+- **SWS extension**: needed to preview samples ([sws-extension.org](https://www.sws-extension.org))
+- **js_ReaScriptAPI** (optional): native folder picker
+
+> REAPER may create `.reapeaks` files next to your samples when it draws waveforms. To keep your sample folders clean, set an **alternate peak cache path** in REAPER's Preferences and enable **Store all peak caches (.reapeaks) in alternate path**.
+
+### 💾 Your data
+
+```
+<REAPER resource path>/Data/hasy_SampleBrowser/
+├── library.lua      your folders, favorites and recently used samples
+└── settings.lua     your settings
+```
 
 ---
 
