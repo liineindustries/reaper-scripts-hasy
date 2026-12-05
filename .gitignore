@@ -1,0 +1,54 @@
+# --- macOS ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# --- Windows ---
+Thumbs.db
+desktop.ini
+
+# --- Editors / IDEs ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# --- Lua tooling ---
+luacov.stats.out
+luacov.report.out
+.luarc.json.bak
+
+# --- Python (ReaScript) ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- REAPER project & media artifacts (test sessions) ---
+*.rpp-bak
+*.RPP-bak
+*.rpp-undo
+*.reapeaks
+*.reapindex
+peaks/
+*.wav
+*.aif
+*.aiff
+*.flac
+*.mp3
+
+# --- REAPER local state written by scripts ---
+reaper-extstate.ini
+*.log
+
+# --- Build / release output ---
+dist/
+build/
+*.zip
