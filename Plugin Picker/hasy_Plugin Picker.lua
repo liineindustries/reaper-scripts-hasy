@@ -1,0 +1,1508 @@
+-- @description Plugin Picker - visual plugin browser (Studio One style)
+-- @author hasy
+-- @version 0.1.0
+-- @about
+--   Personal visual plugin picker for REAPER.
+--   Requires ReaImGui 0.10+ and js_ReaScriptAPI (for screenshots).
+--
+--   Click a tile to insert the plugin on the selected tracks.
+--   Opt/Alt+click inserts on the selected items (take FX), Shift+click keeps the picker open.
+
+local r = reaper
+local SCRIPT_NAME = 'Plugin Picker'
+local VERSION = '0.1.0'
+
+if not r.ImGui_GetBuiltinPath then
+  r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
+  return
+end
+package.path = r.ImGui_GetBuiltinPath() .. '/?.lua'
+local ImGui = require 'imgui' '0.10'
+
+local OS = r.GetOS()
+local IS_MAC = OS:find('OSX') ~= nil or OS:find('macOS') ~= nil
+local HAS_JS = r.JS_Window_ListAllChild ~= nil and r.JS_Window_GetClientRect ~= nil
+local MOD_NAME = IS_MAC and 'Cmd' or 'Ctrl'
+local ALT_NAME = IS_MAC and 'Opt' or 'Alt'
+
+------------------------------------------------------------------------
+-- Paths & persistence
+------------------------------------------------------------------------
+local DATA_DIR = r.GetResourcePath() .. '/Data/hasy_PluginPicker'
+local SHOT_DIR = DATA_DIR .. '/screenshots'
+local LIB_FILE = DATA_DIR .. '/library.lua'
+local SETTINGS_FILE = DATA_DIR .. '/settings.lua'
+r.RecursiveCreateDirectory(SHOT_DIR, 0)
+
+local function file_exists(path)
+  local f = io.open(path, 'rb')
+  if f then f:close() return true end
+  return false
+end
+
+local function copy_file(src, dst)
+  local fi = io.open(src, 'rb'); if not fi then return false end
+  local data = fi:read('a'); fi:close()
+  local fo = io.open(dst, 'wb'); if not fo then return false end
+  fo:write(data); fo:close()
+  return true
+end
+
+-- Serializes plain Lua tables. Keys starting with "_" are runtime-only and skipped.
+local function serialize(v, indent)
+  indent = indent or ''
+  local t = type(v)
+  if t == 'string' then return string.format('%q', v) end
+  if t == 'number' then
+    if math.type(v) == 'integer' then return tostring(v) end
+    return string.format('%.17g', v)
+  end
+  if t == 'boolean' then return tostring(v) end
+  if t ~= 'table' then return 'nil' end
+  local ni = indent .. '  '
+  local out = { '{\n' }
+  local n = #v
+  for i = 1, n do out[#out + 1] = ni .. serialize(v[i], ni) .. ',\n' end
+  local keys = {}
+  for k in pairs(v) do
+    local is_array_key = math.type(k) == 'integer' and k >= 1 and k <= n
+    if not is_array_key and not (type(k) == 'string' and k:sub(1, 1) == '_') then keys[#keys + 1] = k end
+  end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  for _, k in ipairs(keys) do
+    out[#out + 1] = ni .. '[' .. serialize(k) .. '] = ' .. serialize(v[k], ni) .. ',\n'
+  end
+  out[#out + 1] = indent .. '}'
+  return table.concat(out)
+end
+
+local function read_table(path)
+  local f = io.open(path, 'r'); if not f then return nil end
+  local src = f:read('a'); f:close()
+  local fn = load('return ' .. src, '@' .. path, 't', {})
+  if not fn then return nil end
+  local ok, res = pcall(fn)
+  if ok and type(res) == 'table' then return res end
+end
+
+local function write_table(path, tbl)
+  local tmp = path .. '.tmp'
+  local f = io.open(tmp, 'w'); if not f then return false end
+  f:write(serialize(tbl), '\n'); f:close()
+  os.remove(path)
+  return os.rename(tmp, path)
+end
+
+------------------------------------------------------------------------
+-- Settings
+------------------------------------------------------------------------
+local DEFAULT_COLORS = {
+  col_accent     = 0x2EC4A6FF,
+  col_bg         = 0x1E1F22FA,
+  col_frame      = 0x2C2D31FF,
+  col_tile       = 0x2A2B2FFF,
+  col_tile_hover = 0x36383DFF,
+  col_text       = 0xE4E4E4FF,
+}
+
+local DEFAULT_SETTINGS = {
+  win_w = 1100, win_h = 760,
+  open_at_mouse = true,
+  font_size = 15,
+  tile_width = 190,      -- minimum tile width; tiles stretch to fill the row
+  tile_spacing = 14,
+  image_aspect = 0.68,   -- image height / tile width
+  label_lines = 3,
+  image_fill = true,     -- true: crop to fill, false: fit inside
+  show_type_badge = true,
+  close_after_insert = true,
+  float_after_insert = true,
+  capture_on_add = true,
+  capture_delay = 1.5,   -- seconds to wait for the plugin GUI before capturing
+  capture_max_px = 640,  -- downscale captures (macOS) so the longest side is at most this
+  capture_crop_top = 0,  -- extra pixels to cut from the top of captures
+}
+for k, v in pairs(DEFAULT_COLORS) do DEFAULT_SETTINGS[k] = v end
+
+local settings = read_table(SETTINGS_FILE) or {}
+for k, v in pairs(DEFAULT_SETTINGS) do
+  if settings[k] == nil then settings[k] = v end
+end
+
+local function save_settings() write_table(SETTINGS_FILE, settings) end
+
+------------------------------------------------------------------------
+-- Library (the plugins you added, groups, order)
+------------------------------------------------------------------------
+local lib = read_table(LIB_FILE) or {
+  groups = { 'Compressor', 'Amps', 'Reverbs', 'Delays', 'Saturation', 'Drums' },
+  plugins = {},
+}
+lib.groups = lib.groups or {}
+lib.plugins = lib.plugins or {}
+
+local lib_index = {}   -- full name -> plugin
+local lib_version = 0  -- bumps on every change (used for cache keys)
+
+local function fx_type(name) return name:match('^([^:]+):') or 'FX' end
+local function default_label(name) return (name:gsub('^[^:]+:%s*', '')) end
+local function shot_filename(p) return (p.name:gsub('[^%w%-_]+', '_')) .. '.png' end
+
+local function prepare_plugin(p)
+  p.groups = p.groups or {}
+  if not p.label or p.label == '' then p.label = default_label(p.name) end
+  p._type = fx_type(p.name)
+  p._hay = (p.label .. ' ' .. p.name):lower()
+end
+
+local function reindex()
+  lib_index = {}
+  for _, p in ipairs(lib.plugins) do
+    prepare_plugin(p)
+    lib_index[p.name] = p
+  end
+end
+reindex()
+
+local function save_lib()
+  lib_version = lib_version + 1
+  write_table(LIB_FILE, lib)
+end
+
+local function has_group(p, g)
+  for _, x in ipairs(p.groups) do if x == g then return true end end
+  return false
+end
+
+local function toggle_group(p, g)
+  for i, x in ipairs(p.groups) do
+    if x == g then table.remove(p.groups, i) return end
+  end
+  p.groups[#p.groups + 1] = g
+end
+
+local function move_plugin(src_name, dst_name, after)
+  local si
+  for i, p in ipairs(lib.plugins) do if p.name == src_name then si = i break end end
+  if not si then return end
+  local moving = table.remove(lib.plugins, si)
+  local di
+  for i, p in ipairs(lib.plugins) do if p.name == dst_name then di = i break end end
+  if not di then table.insert(lib.plugins, si, moving) return end
+  table.insert(lib.plugins, after and di + 1 or di, moving)
+  save_lib()
+end
+
+------------------------------------------------------------------------
+-- Installed plugins (for the Add dialog)
+------------------------------------------------------------------------
+local installed -- lazily scanned
+
+local function scan_installed()
+  local list, i = {}, 0
+  while true do
+    local ok, name = r.EnumInstalledFX(i)
+    if not ok then break end
+    list[#list + 1] = { name = name, lname = name:lower(), type = fx_type(name) }
+    i = i + 1
+  end
+  table.sort(list, function(a, b) return default_label(a.name):lower() < default_label(b.name):lower() end)
+  return list
+end
+
+------------------------------------------------------------------------
+-- ImGui context
+------------------------------------------------------------------------
+local ctx = ImGui.CreateContext(SCRIPT_NAME)
+do -- we handle arrow keys ourselves
+  local flags = ImGui.GetConfigVar(ctx, ImGui.ConfigVar_Flags)
+  ImGui.SetConfigVar(ctx, ImGui.ConfigVar_Flags, flags & ~ImGui.ConfigFlags_NavEnableKeyboard)
+end
+local clipper = ImGui.CreateListClipper(ctx)
+ImGui.Attach(ctx, clipper)
+
+local state = {
+  open = true,
+  frame = 0,
+  query = '',
+  tab = nil,        -- current group name, nil = All
+  sel = 1,          -- selected index in the filtered list
+  cols = 1,
+  scroll_to_sel = false,
+  place_window = true,
+  apply_size = false,
+  refocus = false,
+  dragging = nil,
+  toast = nil, toast_t = 0,
+  add_query = '', add_type = 'All', add_hide = false, add_open = false, added_now = {},
+  group_edit = {}, new_group = '',
+}
+
+local function toast(msg)
+  state.toast = msg
+  state.toast_t = r.time_precise()
+end
+
+------------------------------------------------------------------------
+-- Colors & theme
+------------------------------------------------------------------------
+local function unpack_col(c) return (c >> 24) & 0xFF, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF end
+local function pack_col(cr, cg, cb, ca) return ((cr & 0xFF) << 24) | ((cg & 0xFF) << 16) | ((cb & 0xFF) << 8) | (ca & 0xFF) end
+
+local function with_alpha(c, a)
+  local cr, cg, cb = unpack_col(c)
+  return pack_col(cr, cg, cb, math.floor(a * 255 + 0.5))
+end
+
+local function lighten(c, amt)
+  local cr, cg, cb, ca = unpack_col(c)
+  local function f(v) return math.min(255, math.floor(v + (255 - v) * amt)) end
+  return pack_col(f(cr), f(cg), f(cb), ca)
+end
+
+local function push_theme()
+  local s = settings
+  local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
+  local colors = {
+    { ImGui.Col_WindowBg, bg },
+    { ImGui.Col_PopupBg, lighten(bg, 0.04) },
+    { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_Text, tx },
+    { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
+    { ImGui.Col_FrameBg, fr },
+    { ImGui.Col_FrameBgHovered, lighten(fr, 0.06) },
+    { ImGui.Col_FrameBgActive, lighten(fr, 0.10) },
+    { ImGui.Col_Button, fr },
+    { ImGui.Col_ButtonHovered, lighten(fr, 0.08) },
+    { ImGui.Col_ButtonActive, with_alpha(a, 0.45) },
+    { ImGui.Col_Header, with_alpha(a, 0.30) },
+    { ImGui.Col_HeaderHovered, with_alpha(a, 0.20) },
+    { ImGui.Col_HeaderActive, with_alpha(a, 0.45) },
+    { ImGui.Col_CheckMark, a },
+    { ImGui.Col_SliderGrab, a },
+    { ImGui.Col_SliderGrabActive, lighten(a, 0.2) },
+    { ImGui.Col_Border, with_alpha(tx, 0.10) },
+    { ImGui.Col_Separator, with_alpha(tx, 0.10) },
+    { ImGui.Col_ScrollbarBg, 0 },
+    { ImGui.Col_ScrollbarGrab, with_alpha(tx, 0.15) },
+    { ImGui.Col_ScrollbarGrabHovered, with_alpha(tx, 0.25) },
+    { ImGui.Col_ScrollbarGrabActive, with_alpha(tx, 0.35) },
+    { ImGui.Col_TitleBg, bg },
+    { ImGui.Col_TitleBgActive, lighten(bg, 0.05) },
+    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
+    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
+    { ImGui.Col_DragDropTarget, a },
+    { ImGui.Col_ResizeGrip, with_alpha(tx, 0.08) },
+    { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
+    { ImGui.Col_ResizeGripActive, a },
+  }
+  for _, c in ipairs(colors) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
+  local vars = {
+    { ImGui.StyleVar_WindowRounding, 10 },
+    { ImGui.StyleVar_ChildRounding, 8 },
+    { ImGui.StyleVar_FrameRounding, 6 },
+    { ImGui.StyleVar_PopupRounding, 8 },
+    { ImGui.StyleVar_GrabRounding, 6 },
+    { ImGui.StyleVar_ScrollbarRounding, 8 },
+    { ImGui.StyleVar_ScrollbarSize, 10 },
+    { ImGui.StyleVar_WindowPadding, 16, 14 },
+    { ImGui.StyleVar_FramePadding, 12, 7 },
+    { ImGui.StyleVar_ItemSpacing, 8, 8 },
+  }
+  for _, v in ipairs(vars) do ImGui.PushStyleVar(ctx, v[1], v[2], v[3]) end
+  return #colors, #vars
+end
+
+------------------------------------------------------------------------
+-- Screen geometry helpers
+------------------------------------------------------------------------
+-- Converts a native screen rect to ImGui coordinates (top-left origin on every OS).
+local function native_rect_to_imgui(l, t, rr, b)
+  local x1, y1 = ImGui.PointConvertNative(ctx, l, t, false)
+  local x2, y2 = ImGui.PointConvertNative(ctx, rr, b, false)
+  return math.min(x1, x2), math.min(y1, y2), math.max(x1, x2), math.max(y1, y2)
+end
+
+local function main_window_rect()
+  if HAS_JS then
+    local ok, l, t, rr, b = r.JS_Window_GetRect(r.GetMainHwnd())
+    if ok then return native_rect_to_imgui(l, t, rr, b) end
+  end
+  local vp = ImGui.GetMainViewport(ctx)
+  local x, y = ImGui.Viewport_GetWorkPos(vp)
+  local w, h = ImGui.Viewport_GetWorkSize(vp)
+  return x, y, x + w, y + h
+end
+
+------------------------------------------------------------------------
+-- Inserting plugins
+------------------------------------------------------------------------
+local function target_tracks()
+  local t = {}
+  for i = 0, r.CountSelectedTracks2(0, true) - 1 do t[#t + 1] = r.GetSelectedTrack2(0, i, true) end
+  if #t == 0 then
+    local lt = r.GetLastTouchedTrack()
+    if lt then t[1] = lt end
+  end
+  return t
+end
+
+-- target: 'tracks' | 'takes' | 'master'
+local function insert_plugin(p, target)
+  local count, first_tr, first_take, first_idx = 0, nil, nil, nil
+  local had_targets = false
+  r.Undo_BeginBlock()
+  r.PreventUIRefresh(1)
+  if target == 'takes' then
+    for i = 0, r.CountSelectedMediaItems(0) - 1 do
+      local take = r.GetActiveTake(r.GetSelectedMediaItem(0, i))
+      if take then
+        had_targets = true
+        local idx = r.TakeFX_AddByName(take, p.name, -1)
+        if idx >= 0 then
+          count = count + 1
+          if not first_take then first_take, first_idx = take, idx end
+        end
+      end
+    end
+  else
+    local tracks = target == 'master' and { r.GetMasterTrack(0) } or target_tracks()
+    for _, tr in ipairs(tracks) do
+      had_targets = true
+      local idx = r.TrackFX_AddByName(tr, p.name, false, -1)
+      if idx >= 0 then
+        count = count + 1
+        if not first_tr then first_tr, first_idx = tr, idx end
+      end
+    end
+  end
+  r.PreventUIRefresh(-1)
+  r.Undo_EndBlock('Insert FX: ' .. p.label, -1)
+
+  if count == 0 then
+    if not had_targets then
+      toast(target == 'takes' and 'No items selected.' or 'No track selected.')
+    else
+      toast('Could not load ' .. p.label .. '.')
+    end
+    return false
+  end
+  if settings.float_after_insert then
+    if first_take then r.TakeFX_Show(first_take, first_idx, 3)
+    elseif first_tr then r.TrackFX_Show(first_tr, first_idx, 3) end
+  end
+  return true
+end
+
+local function activate_plugin(p)
+  local alt = ImGui.IsKeyDown(ctx, ImGui.Mod_Alt)
+  local shift = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift)
+  local ok = insert_plugin(p, alt and 'takes' or 'tracks')
+  if ok and settings.close_after_insert and not shift then state.open = false end
+end
+
+------------------------------------------------------------------------
+-- Images
+------------------------------------------------------------------------
+local img_cache = {}       -- path -> image | false
+local loads_this_frame = 0
+local MAX_LOADS_PER_FRAME = 4  -- keeps opening fast with many screenshots
+
+local function shot_path(p) return p.shot and (SHOT_DIR .. '/' .. p.shot) end
+
+local function get_image(p)
+  local path = shot_path(p)
+  if not path then return nil end
+  local img = img_cache[path]
+  if img == nil then
+    if loads_this_frame >= MAX_LOADS_PER_FRAME then return nil end
+    loads_this_frame = loads_this_frame + 1
+    local ok, res = false, nil
+    if file_exists(path) then ok, res = pcall(ImGui.CreateImage, path) end
+    if ok and res then
+      ImGui.Attach(ctx, res)
+      img_cache[path] = res
+    else
+      img_cache[path] = false
+    end
+    img = img_cache[path]
+  end
+  return img or nil
+end
+
+local function forget_image(p)
+  local path = shot_path(p)
+  if not path then return end
+  local img = img_cache[path]
+  if img then ImGui.Detach(ctx, img) end
+  img_cache[path] = nil
+end
+
+local function clear_image(p)
+  forget_image(p)
+  local path = shot_path(p)
+  if path then os.remove(path) end
+  p.shot = nil
+  save_lib()
+end
+
+local function set_image_from_file(p)
+  local ok, src = r.GetUserFileNameForRead('', 'Choose an image for ' .. p.label, '*.png;*.jpg;*.jpeg')
+  if not ok or src == '' then return end
+  local ext = (src:match('%.(%w+)$') or 'png'):lower()
+  if ext == 'jpeg' then ext = 'jpg' end
+  local fname = shot_filename(p):gsub('%.png$', '') .. '.' .. ext
+  forget_image(p)
+  if p.shot and p.shot ~= fname then os.remove(SHOT_DIR .. '/' .. p.shot) end
+  if copy_file(src, SHOT_DIR .. '/' .. fname) then
+    p.shot = fname
+    save_lib()
+  else
+    toast('Could not copy the image.')
+  end
+end
+
+------------------------------------------------------------------------
+-- Library editing
+------------------------------------------------------------------------
+local function add_plugin(name)
+  if lib_index[name] then return lib_index[name] end
+  local p = { name = name, groups = state.tab and { state.tab } or {} }
+  -- reuse an existing screenshot from an earlier time this plugin was in the library
+  if file_exists(SHOT_DIR .. '/' .. shot_filename(p)) then p.shot = shot_filename(p) end
+  prepare_plugin(p)
+  lib.plugins[#lib.plugins + 1] = p
+  lib_index[name] = p
+  state.added_now[#state.added_now + 1] = name
+  save_lib()
+  return p
+end
+
+local function remove_plugin(p)
+  for i, x in ipairs(lib.plugins) do
+    if x == p then table.remove(lib.plugins, i) break end
+  end
+  lib_index[p.name] = nil
+  forget_image(p)
+  save_lib()
+end
+
+local function trim(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end
+
+local function group_exists(name)
+  for _, g in ipairs(lib.groups) do if g:lower() == name:lower() then return true end end
+  return false
+end
+
+local function rename_group(i, new_name)
+  new_name = trim(new_name)
+  local old = lib.groups[i]
+  if new_name == '' or new_name == old then return end
+  if group_exists(new_name) and new_name:lower() ~= old:lower() then
+    toast('A group named "' .. new_name .. '" already exists.')
+    return
+  end
+  lib.groups[i] = new_name
+  for _, p in ipairs(lib.plugins) do
+    for j, g in ipairs(p.groups) do if g == old then p.groups[j] = new_name end end
+  end
+  if state.tab == old then state.tab = new_name end
+  save_lib()
+end
+
+local function delete_group(i)
+  local old = table.remove(lib.groups, i)
+  for _, p in ipairs(lib.plugins) do
+    for j = #p.groups, 1, -1 do if p.groups[j] == old then table.remove(p.groups, j) end end
+  end
+  if state.tab == old then state.tab = nil end
+  save_lib()
+end
+
+------------------------------------------------------------------------
+-- Screenshot capture
+------------------------------------------------------------------------
+local cap = nil -- active capture job
+
+-- The floating FX window contains REAPER's header (presets, I/O...) plus the
+-- plugin's own view. Use the largest child that is clearly smaller than the
+-- window: that's the plugin GUI.
+local function find_plugin_view(hwnd)
+  local _, wl, wt, wr, wb = r.JS_Window_GetClientRect(hwnd)
+  local win_area = math.abs((wr - wl) * (wb - wt))
+  local _, list = r.JS_Window_ListAllChild(hwnd)
+  local best, best_area = nil, 0
+  if list and list ~= '' then
+    for addr in list:gmatch('[^,]+') do
+      local child = r.JS_Window_HandleFromAddress(tonumber(addr))
+      if child and r.JS_Window_IsVisible(child) then
+        local _, l, t, rr, b = r.JS_Window_GetClientRect(child)
+        local area = math.abs((rr - l) * (b - t))
+        if area > best_area and area < win_area * 0.98 then best, best_area = child, area end
+      end
+    end
+  end
+  if best and best_area > win_area * 0.3 then return best end
+  return hwnd
+end
+
+local function capture_window(hwnd, path)
+  local view = find_plugin_view(hwnd)
+  local crop = math.floor(settings.capture_crop_top)
+  os.remove(path)
+  if IS_MAC then
+    local _, l, t, rr, b = r.JS_Window_GetClientRect(view)
+    local x1, y1, x2, y2 = native_rect_to_imgui(l, t, rr, b)
+    local x, y = math.floor(x1), math.floor(y1 + crop)
+    local w, h = math.floor(x2 - x1), math.floor(y2 - y1 - crop)
+    if w < 10 or h < 10 then return false end
+    os.execute(('/usr/sbin/screencapture -x -t png -R%d,%d,%d,%d "%s"'):format(x, y, w, h, path))
+    if not file_exists(path) then return false end
+    if settings.capture_max_px > 0 then
+      os.execute(('/usr/bin/sips -Z %d "%s" >/dev/null 2>&1'):format(math.floor(settings.capture_max_px), path))
+    end
+    return true
+  end
+  -- Windows / Linux: read the window through GDI
+  local _, l, t, rr, b = r.JS_Window_GetClientRect(view)
+  local w, h = rr - l, b - t - crop
+  if w < 10 or h < 10 then return false end
+  local src_dc = r.JS_GDI_GetClientDC(view)
+  local bmp = r.JS_LICE_CreateBitmap(true, w, h)
+  r.JS_GDI_Blit(r.JS_LICE_GetDC(bmp), 0, 0, src_dc, 0, crop, w, h)
+  r.JS_GDI_ReleaseDC(view, src_dc)
+  r.JS_LICE_WritePNG(path, bmp, false)
+  r.JS_LICE_DestroyBitmap(bmp)
+  return file_exists(path)
+end
+
+-- mode: 'auto' (timed) or 'manual' (you set up the window, then click Capture)
+local function capture_start(plugins, mode)
+  if not HAS_JS then
+    toast('Screenshots need js_ReaScriptAPI (install it with ReaPack).')
+    return
+  end
+  if #plugins == 0 then toast('Nothing to capture.') return end
+  local queue = {}
+  for i, p in ipairs(plugins) do queue[i] = p end
+  cap = { queue = queue, mode = mode, total = #queue, done = 0, failed = {}, hide_frames = 0 }
+end
+
+local function capture_close_current()
+  local cur = cap and cap.cur
+  if cur and cur.tr and r.ValidatePtr2(0, cur.tr, 'MediaTrack*') then
+    r.TrackFX_Show(cur.tr, cur.fx, 2)
+    r.DeleteTrack(cur.tr)
+  end
+  if cap then cap.cur = nil end
+end
+
+local function capture_open_next()
+  local p = table.remove(cap.queue, 1)
+  r.PreventUIRefresh(1)
+  local idx = r.CountTracks(0)
+  r.InsertTrackAtIndex(idx, false)
+  local tr = r.GetTrack(0, idx)
+  r.GetSetMediaTrackInfo_String(tr, 'P_NAME', '__PluginPicker_capture__', true)
+  r.SetMediaTrackInfo_Value(tr, 'B_SHOWINTCP', 0)
+  r.SetMediaTrackInfo_Value(tr, 'B_SHOWINMIXER', 0)
+  r.PreventUIRefresh(-1)
+  r.TrackList_AdjustWindows(false)
+  local fx = r.TrackFX_AddByName(tr, p.name, false, -1)
+  if fx < 0 then
+    r.DeleteTrack(tr)
+    cap.failed[#cap.failed + 1] = p.label
+    cap.done = cap.done + 1
+    return
+  end
+  r.TrackFX_Show(tr, fx, 3)
+  cap.cur = { p = p, tr = tr, fx = fx, t0 = r.time_precise() }
+end
+
+local function capture_finish()
+  local msg
+  if cap.cancelled then
+    msg = 'Capture cancelled.'
+  elseif #cap.failed > 0 then
+    msg = ('Captured %d of %d. Failed: %s'):format(cap.total - #cap.failed, cap.total, table.concat(cap.failed, ', '))
+  else
+    msg = cap.total == 1 and 'Screenshot captured.' or ('Captured %d screenshots.'):format(cap.total)
+  end
+  cap = nil
+  state.refocus = true
+  toast(msg)
+end
+
+local function capture_fail_current(reason)
+  cap.failed[#cap.failed + 1] = cap.cur.p.label .. (reason and (' (' .. reason .. ')') or '')
+  capture_close_current()
+  cap.done = cap.done + 1
+end
+
+local function process_capture()
+  if not cap then return end
+  if cap.cancel then
+    capture_close_current()
+    cap.cancelled = true
+    capture_finish()
+    return
+  end
+  if not cap.cur then
+    if #cap.queue == 0 then capture_finish() return end
+    capture_open_next()
+    return
+  end
+  local cur = cap.cur
+  if cap.skip then
+    cap.skip = false
+    capture_fail_current('skipped')
+    return
+  end
+  local hwnd = r.TrackFX_GetFloatingWindow(cur.tr, cur.fx)
+  local now = r.time_precise()
+  if not hwnd then
+    if now - cur.t0 > 10 then capture_fail_current('no window') end
+    return
+  end
+  cur.t_win = cur.t_win or now
+
+  if not cur.shooting then
+    local ready
+    if cap.mode == 'auto' then
+      ready = now - cur.t_win >= settings.capture_delay
+    else
+      ready = cap.request
+    end
+    if ready then
+      cap.request = false
+      cur.shooting = true
+      cap.hide_frames = 3 -- hide our status window so it can't end up in the shot
+    end
+    return
+  end
+
+  cap.hide_frames = cap.hide_frames - 1
+  if cap.hide_frames > 0 then return end
+  local fname = shot_filename(cur.p)
+  forget_image(cur.p)
+  if capture_window(hwnd, SHOT_DIR .. '/' .. fname) then
+    cur.p.shot = fname
+    save_lib()
+    capture_close_current()
+    cap.done = cap.done + 1
+  else
+    capture_fail_current(IS_MAC and 'check Screen Recording permission' or nil)
+  end
+end
+
+local function draw_capture_ui()
+  local bx, _, _, by = main_window_rect()
+  ImGui.SetNextWindowPos(ctx, bx + 24, by - 24, ImGui.Cond_Always, 0, 1)
+  local hidden = cap.hide_frames > 0
+  local flags = ImGui.WindowFlags_AlwaysAutoResize | ImGui.WindowFlags_NoTitleBar | ImGui.WindowFlags_NoDocking
+    | ImGui.WindowFlags_NoSavedSettings | ImGui.WindowFlags_NoCollapse
+  if hidden then flags = flags | ImGui.WindowFlags_NoBackground | ImGui.WindowFlags_NoInputs end
+  local visible = ImGui.Begin(ctx, 'Plugin Picker capture', nil, flags)
+  if visible and not hidden then
+    local cur = cap.cur
+    ImGui.Text(ctx, ('Capturing screenshot %d of %d'):format(math.min(cap.done + 1, cap.total), cap.total))
+    if cur then ImGui.TextColored(ctx, settings.col_accent, cur.p.label) end
+    if cap.mode == 'manual' and cur then
+      ImGui.TextDisabled(ctx, 'Resize the plugin window or pick a preset, then click Capture.')
+      if ImGui.Button(ctx, 'Capture') then cap.request = true end
+      ImGui.SameLine(ctx)
+      if ImGui.Button(ctx, 'Skip') then cap.skip = true end
+      ImGui.SameLine(ctx)
+    end
+    if ImGui.Button(ctx, 'Cancel') then cap.cancel = true end
+  end
+  ImGui.End(ctx)
+end
+
+------------------------------------------------------------------------
+-- Filtering
+------------------------------------------------------------------------
+local function group_key(g) return (g:lower():gsub('%s+', '')) end
+
+local function compute_filtered()
+  local gfilter, tokens = nil, {}
+  for w in state.query:lower():gmatch('%S+') do
+    if w:sub(1, 1) == '!' then gfilter = w:sub(2) else tokens[#tokens + 1] = w end
+  end
+  local out = {}
+  for _, p in ipairs(lib.plugins) do
+    local ok = not state.tab or has_group(p, state.tab)
+    if ok and gfilter and gfilter ~= '' then
+      ok = false
+      for _, g in ipairs(p.groups) do
+        if group_key(g):sub(1, #gfilter) == gfilter then ok = true break end
+      end
+    end
+    if ok then
+      for _, t in ipairs(tokens) do
+        if not p._hay:find(t, 1, true) then ok = false break end
+      end
+    end
+    if ok then out[#out + 1] = p end
+  end
+  return out
+end
+
+local function cycle_tab(dir)
+  local n = #lib.groups
+  if n == 0 then return end
+  local cur = 0
+  for i, g in ipairs(lib.groups) do if g == state.tab then cur = i end end
+  cur = (cur + dir) % (n + 1)
+  state.tab = cur == 0 and nil or lib.groups[cur]
+  state.sel = 1
+end
+
+------------------------------------------------------------------------
+-- Tile drawing
+------------------------------------------------------------------------
+local wrap_cache = {}
+
+local function wrap_label(text, max_w, max_lines)
+  local key = text .. '\0' .. math.floor(max_w) .. '\0' .. settings.font_size .. '\0' .. max_lines
+  local cached = wrap_cache[key]
+  if cached then return cached end
+  local lines, cur = {}, ''
+  local function fits(s) return ImGui.CalcTextSize(ctx, s) <= max_w end
+  for word in text:gmatch('%S+') do
+    local try = cur == '' and word or (cur .. ' ' .. word)
+    if fits(try) then
+      cur = try
+    else
+      if cur ~= '' then lines[#lines + 1] = cur end
+      cur = word
+      while not fits(cur) and #cur > 1 do -- hard-split very long words
+        local n = #cur - 1
+        while n > 1 and not fits(cur:sub(1, n)) do n = n - 1 end
+        lines[#lines + 1] = cur:sub(1, n)
+        cur = cur:sub(n + 1)
+      end
+    end
+  end
+  if cur ~= '' then lines[#lines + 1] = cur end
+  if #lines > max_lines then
+    local last = lines[max_lines]
+    while #last > 1 and not fits(last .. '...') do last = last:sub(1, -2) end
+    lines[max_lines] = last .. '...'
+    for i = #lines, max_lines + 1, -1 do lines[i] = nil end
+  end
+  wrap_cache[key] = lines
+  return lines
+end
+
+local function draw_image(dl, img, x1, y1, x2, y2)
+  local iw, ih = ImGui.Image_GetSize(img)
+  if iw <= 0 or ih <= 0 then return false end
+  local bw, bh = x2 - x1, y2 - y1
+  local img_ar, box_ar = iw / ih, bw / bh
+  if settings.image_fill then
+    local u0, v0, u1, v1 = 0, 0, 1, 1
+    if img_ar > box_ar then -- wider than the box: crop the sides
+      local frac = box_ar / img_ar
+      u0 = (1 - frac) / 2; u1 = u0 + frac
+    else -- taller: keep the top (where most plugin headers are)
+      v1 = img_ar / box_ar
+    end
+    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, 8, ImGui.DrawFlags_RoundCornersTop)
+  else
+    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, 0x00000040, 8, ImGui.DrawFlags_RoundCornersTop)
+    local w, h
+    if img_ar > box_ar then w, h = bw, bw / img_ar else w, h = bh * img_ar, bh end
+    local ox, oy = x1 + (bw - w) / 2, y1 + (bh - h) / 2
+    ImGui.DrawList_AddImage(dl, img, ox, oy, ox + w, oy + h)
+  end
+  return true
+end
+
+local function draw_tile_menu(p)
+  ImGui.TextDisabled(ctx, p.name)
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'Insert on selected tracks') then insert_plugin(p, 'tracks') end
+  if ImGui.MenuItem(ctx, 'Insert on selected items (take FX)') then insert_plugin(p, 'takes') end
+  if ImGui.MenuItem(ctx, 'Insert on master track') then insert_plugin(p, 'master') end
+  ImGui.Separator(ctx)
+  if ImGui.BeginMenu(ctx, 'Groups') then
+    for _, g in ipairs(lib.groups) do
+      if ImGui.MenuItem(ctx, g, nil, has_group(p, g)) then
+        toggle_group(p, g)
+        save_lib()
+      end
+    end
+    if #lib.groups > 0 then ImGui.Separator(ctx) end
+    if ImGui.MenuItem(ctx, 'Edit groups...') then state.open_groups = true end
+    ImGui.EndMenu(ctx)
+  end
+  if ImGui.MenuItem(ctx, 'Rename...') then
+    state.rename_p, state.rename_text, state.open_rename = p, p.label, true
+  end
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'Capture screenshot', nil, false, HAS_JS) then capture_start({ p }, 'auto') end
+  if ImGui.MenuItem(ctx, 'Capture screenshot manually...', nil, false, HAS_JS) then capture_start({ p }, 'manual') end
+  if ImGui.MenuItem(ctx, 'Set image from file...') then set_image_from_file(p) end
+  if ImGui.MenuItem(ctx, 'Remove image', nil, false, p.shot ~= nil) then clear_image(p) end
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'Remove from picker') then remove_plugin(p) end
+end
+
+local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
+  local s = settings
+  ImGui.PushID(ctx, p.name)
+  ImGui.SetCursorScreenPos(ctx, x, y)
+  local clicked = ImGui.InvisibleButton(ctx, '##tile', w, h)
+  local hovered = ImGui.IsItemHovered(ctx)
+  local reorder_mod = ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl) -- Cmd on macOS
+
+  if clicked and not reorder_mod then
+    state.sel = i
+    activate_plugin(p)
+  end
+  if ImGui.BeginPopupContextItem(ctx, '##menu') then
+    state.sel = i
+    draw_tile_menu(p)
+    ImGui.EndPopup(ctx)
+  end
+
+  -- Cmd/Ctrl + drag to reorder (or drop onto a group tab)
+  if (reorder_mod or state.dragging == p.name) and ImGui.BeginDragDropSource(ctx) then
+    state.dragging = p.name
+    ImGui.SetDragDropPayload(ctx, 'PP_TILE', p.name)
+    ImGui.Text(ctx, p.label)
+    ImGui.EndDragDropSource(ctx)
+  end
+  local drop_side
+  if ImGui.BeginDragDropTarget(ctx) then
+    local flags = ImGui.DragDropFlags_AcceptBeforeDelivery | ImGui.DragDropFlags_AcceptNoDrawDefaultRect
+    local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE', flags)
+    if rv and payload ~= p.name then
+      local mx = ImGui.GetMousePos(ctx)
+      local after = mx > x + w / 2
+      drop_side = after and 1 or -1
+      if ImGui.IsMouseReleased(ctx, 0) then move_plugin(payload, p.name, after) end
+    end
+    ImGui.EndDragDropTarget(ctx)
+  end
+  if hovered and not state.dragging then
+    ImGui.SetItemTooltip(ctx, p.name .. (#p.groups > 0 and ('\nGroups: ' .. table.concat(p.groups, ', ')) or ''))
+  end
+
+  -- background
+  ImGui.DrawList_AddRectFilled(dl, x, y, x + w, y + h, hovered and s.col_tile_hover or s.col_tile, 8)
+
+  -- image
+  local ix2, iy2 = x + w, y + img_h
+  local img = get_image(p)
+  if not (img and draw_image(dl, img, x, y, ix2, iy2)) then
+    ImGui.DrawList_AddRectFilled(dl, x, y, ix2, iy2, with_alpha(s.col_text, 0.04), 8, ImGui.DrawFlags_RoundCornersTop)
+    local hint = p.shot and '' or 'No screenshot'
+    local tw = ImGui.CalcTextSize(ctx, hint)
+    ImGui.DrawList_AddText(dl, x + (w - tw) / 2, y + (img_h - line_h) / 2, with_alpha(s.col_text, 0.30), hint)
+  end
+  if s.show_type_badge then
+    local t = p._type
+    local tw = ImGui.CalcTextSize(ctx, t)
+    ImGui.DrawList_AddRectFilled(dl, x + 6, y + 6, x + 14 + tw, y + 8 + line_h, 0x000000A0, 4)
+    ImGui.DrawList_AddText(dl, x + 10, y + 7, with_alpha(s.col_text, 0.85), t)
+  end
+
+  -- label
+  local ty = iy2 + 6
+  for _, line in ipairs(wrap_label(p.label, w - 16, s.label_lines)) do
+    ImGui.DrawList_AddText(dl, x + 8, ty, s.col_text, line)
+    ty = ty + line_h
+  end
+
+  -- selection / drop marker
+  if i == state.sel then
+    ImGui.DrawList_AddRect(dl, x, y, x + w, y + h, s.col_accent, 8, 0, 2)
+  end
+  if drop_side then
+    local lx = drop_side < 0 and (x - s.tile_spacing / 2) or (x + w + s.tile_spacing / 2)
+    ImGui.DrawList_AddLine(dl, lx, y, lx, y + h, s.col_accent, 3)
+  end
+  ImGui.PopID(ctx)
+end
+
+------------------------------------------------------------------------
+-- Main window sections
+------------------------------------------------------------------------
+local function button_width(label)
+  local pad_x = ImGui.GetStyleVar(ctx, ImGui.StyleVar_FramePadding)
+  return ImGui.CalcTextSize(ctx, label) + pad_x * 2
+end
+
+local function any_popup_open()
+  return ImGui.IsPopupOpen(ctx, '', ImGui.PopupFlags_AnyPopupId | ImGui.PopupFlags_AnyPopupLevel)
+end
+
+local function draw_header()
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local add_w = button_width('Add Plugin')
+  local close_w = ImGui.GetFrameHeight(ctx)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+
+  -- keep keyboard focus in the search box, like Studio One
+  local want_focus = state.frame <= 2 or (
+    not ImGui.IsAnyItemActive(ctx) and not ImGui.IsMouseDown(ctx, 0) and not any_popup_open()
+    and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
+  if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
+
+  ImGui.SetNextItemWidth(ctx, avail - add_w - close_w - sp * 2)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_FrameBorderSize, 1.5)
+  ImGui.PushStyleColor(ctx, ImGui.Col_Border, settings.col_accent)
+  local changed
+  changed, state.query = ImGui.InputTextWithHint(ctx, '##search',
+    'Search...   (!group to filter, Tab to switch group)', state.query)
+  ImGui.PopStyleColor(ctx)
+  ImGui.PopStyleVar(ctx)
+  if changed then state.sel = 1 end
+
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, '×##close', close_w, close_w) then state.open = false end
+end
+
+local function tab_button(label, selected, id)
+  if selected then
+    ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.28))
+    ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, with_alpha(settings.col_accent, 0.38))
+  end
+  local pressed = ImGui.Button(ctx, label .. '##' .. id)
+  if selected then ImGui.PopStyleColor(ctx, 2) end
+  return pressed
+end
+
+local function draw_tabs()
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local start_x, start_y = ImGui.GetCursorPos(ctx)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+  local edit_w = button_width('Edit')
+
+  -- "Edit" sits at the right end of the first row
+  ImGui.SetCursorPos(ctx, start_x + avail - edit_w, start_y)
+  if ImGui.Button(ctx, 'Edit##groups') then state.open_groups = true end
+  ImGui.SetItemTooltip(ctx, 'Edit groups')
+  ImGui.SetCursorPos(ctx, start_x, start_y)
+
+  local right_edge = start_x + avail - edit_w - sp
+  local entries = { { label = 'All', group = nil } }
+  for _, g in ipairs(lib.groups) do entries[#entries + 1] = { label = g, group = g } end
+
+  local line_x = start_x
+  for i, e in ipairs(entries) do
+    local w = button_width(e.label)
+    if i > 1 then
+      if line_x + sp + w <= right_edge then
+        ImGui.SameLine(ctx)
+        line_x = line_x + sp + w
+      else
+        right_edge = start_x + avail -- later rows can use the full width
+        line_x = start_x + w
+      end
+    else
+      line_x = start_x + w
+    end
+    if tab_button(e.label, state.tab == e.group, 'tab' .. i) then
+      state.tab = e.group
+      state.sel = 1
+    end
+    -- drop a tile on a group tab to add it to that group
+    if e.group and ImGui.BeginDragDropTarget(ctx) then
+      local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
+      local p = rv and lib_index[payload]
+      if p and not has_group(p, e.group) then
+        toggle_group(p, e.group)
+        save_lib()
+        toast(p.label .. ' added to ' .. e.group .. '.')
+      end
+      ImGui.EndDragDropTarget(ctx)
+    end
+  end
+end
+
+local function draw_grid(list, height)
+  local visible = ImGui.BeginChild(ctx, '##grid', 0, height, ImGui.ChildFlags_None,
+    ImGui.WindowFlags_AlwaysVerticalScrollbar)
+  if visible then
+    local s = settings
+    local n = #list
+    if n == 0 then
+      ImGui.Dummy(ctx, 0, 30)
+      if #lib.plugins == 0 then
+        ImGui.TextDisabled(ctx, 'Your picker is empty. Click "Add Plugin" to choose the plugins you actually use.')
+      else
+        ImGui.TextDisabled(ctx, 'No plugins match.')
+      end
+    else
+      local avail_w = ImGui.GetContentRegionAvail(ctx)
+      local sp = s.tile_spacing
+      local cols = math.max(1, math.floor((avail_w + sp) / (s.tile_width + sp)))
+      local tw = (avail_w - sp * (cols - 1)) / cols
+      local img_h = math.floor(tw * s.image_aspect)
+      local line_h = ImGui.GetTextLineHeight(ctx)
+      local tile_h = img_h + line_h * s.label_lines + 12
+      local row_h = tile_h + sp
+      local rows = math.ceil(n / cols)
+      state.cols = cols
+
+      local scroll_y = ImGui.GetScrollY(ctx)
+      local _, view_h = ImGui.GetWindowSize(ctx)
+      if state.scroll_to_sel then
+        state.scroll_to_sel = false
+        local row = (state.sel - 1) // cols
+        local top, bottom = row * row_h, row * row_h + tile_h
+        if top < scroll_y then
+          ImGui.SetScrollY(ctx, top)
+        elseif bottom > scroll_y + view_h then
+          ImGui.SetScrollY(ctx, bottom - view_h + sp)
+        end
+      end
+
+      local ox, oy = ImGui.GetCursorScreenPos(ctx)
+      ImGui.Dummy(ctx, avail_w, rows * row_h - sp) -- full content height for the scrollbar
+      local dl = ImGui.GetWindowDrawList(ctx)
+      local first_row = math.max(0, math.floor(scroll_y / row_h) - 1)
+      local last_row = math.min(rows - 1, math.floor((scroll_y + view_h) / row_h) + 1)
+      for row = first_row, last_row do
+        for c = 0, cols - 1 do
+          local i = row * cols + c + 1
+          if i > n then break end
+          draw_tile(dl, list[i], i, ox + c * (tw + sp), oy + row * row_h, tw, img_h, tile_h, line_h)
+        end
+      end
+    end
+  end
+  ImGui.EndChild(ctx)
+end
+
+local function draw_footer(n_shown)
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local start_x = ImGui.GetCursorPosX(ctx)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+  local settings_w = button_width('Settings')
+  local count = ('%d / %d'):format(n_shown, #lib.plugins)
+  local count_w = ImGui.CalcTextSize(ctx, count)
+  local text_max = avail - settings_w - count_w - sp * 3
+
+  local text, col
+  if state.toast and r.time_precise() - state.toast_t < 5 then
+    text, col = state.toast, settings.col_accent
+  else
+    col = with_alpha(settings.col_text, 0.45)
+    local long = ('Enter insert  |  %s+click: on items  |  Shift+click: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
+      :format(ALT_NAME, MOD_NAME)
+    local short = ('Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
+    text = ImGui.CalcTextSize(ctx, long) <= text_max and long or short
+  end
+  ImGui.AlignTextToFramePadding(ctx)
+  local cx, cy = ImGui.GetCursorScreenPos(ctx)
+  ImGui.PushClipRect(ctx, cx, cy, cx + text_max, cy + ImGui.GetFrameHeight(ctx), true)
+  ImGui.TextColored(ctx, col, text)
+  ImGui.PopClipRect(ctx)
+
+  ImGui.SameLine(ctx, start_x + avail - settings_w - count_w - sp)
+  ImGui.TextDisabled(ctx, count)
+  ImGui.SameLine(ctx, start_x + avail - settings_w)
+  if ImGui.Button(ctx, 'Settings') then state.open_settings = true end
+end
+
+------------------------------------------------------------------------
+-- Modals
+------------------------------------------------------------------------
+local TYPE_FILTERS = { 'All', 'VST3', 'VST', 'AU', 'CLAP', 'JS', 'LV2' }
+local add_cache = { key = nil, list = nil }
+
+local function filtered_installed()
+  local key = table.concat({ state.add_query, state.add_type, tostring(state.add_hide), lib_version, #installed }, '\0')
+  if add_cache.key == key then return add_cache.list end
+  local tokens = {}
+  for w in state.add_query:lower():gmatch('%S+') do tokens[#tokens + 1] = w end
+  local out = {}
+  for _, fx in ipairs(installed) do
+    local ok = state.add_type == 'All' or (fx.type:gsub('i$', '')) == state.add_type
+    if ok and state.add_hide and lib_index[fx.name] then ok = false end
+    if ok then
+      for _, t in ipairs(tokens) do
+        if not fx.lname:find(t, 1, true) then ok = false break end
+      end
+    end
+    if ok then out[#out + 1] = fx end
+  end
+  add_cache.key, add_cache.list = key, out
+  return out
+end
+
+local function on_add_closed()
+  local todo = {}
+  if settings.capture_on_add and HAS_JS then
+    for _, name in ipairs(state.added_now) do
+      local p = lib_index[name]
+      if p and not p.shot then todo[#todo + 1] = p end
+    end
+  end
+  state.added_now = {}
+  if #todo > 0 then capture_start(todo, 'auto') end
+end
+
+local function draw_add_modal(win_w, win_h)
+  local was_open = state.add_open
+  state.add_open = false
+  if state.open_add then
+    state.open_add = false
+    installed = installed or scan_installed()
+    state.add_focus = true
+    state.added_now = {}
+    ImGui.OpenPopup(ctx, 'Add plugins')
+  end
+  ImGui.SetNextWindowSize(ctx, math.max(480, win_w - 120), math.max(360, win_h - 120), ImGui.Cond_Appearing)
+  if ImGui.BeginPopupModal(ctx, 'Add plugins', true) then
+    state.add_open = true
+    if state.add_focus then ImGui.SetKeyboardFocusHere(ctx); state.add_focus = false end
+    ImGui.SetNextItemWidth(ctx, -1)
+    local _
+    _, state.add_query = ImGui.InputTextWithHint(ctx, '##addsearch', 'Filter installed plugins...', state.add_query)
+    for i, t in ipairs(TYPE_FILTERS) do
+      if i > 1 then ImGui.SameLine(ctx) end
+      if ImGui.RadioButton(ctx, t, state.add_type == t) then state.add_type = t end
+    end
+    ImGui.SameLine(ctx, 0, 24)
+    _, state.add_hide = ImGui.Checkbox(ctx, 'Hide added', state.add_hide)
+
+    local list = filtered_installed()
+    local footer_h = ImGui.GetFrameHeightWithSpacing(ctx) + 8
+    if ImGui.BeginChild(ctx, '##addlist', 0, -footer_h, ImGui.ChildFlags_Borders) then
+      ImGui.ListClipper_Begin(clipper, #list)
+      while ImGui.ListClipper_Step(clipper) do
+        local s, e = ImGui.ListClipper_GetDisplayRange(clipper)
+        for i = s + 1, e do
+          local fx = list[i]
+          local p = lib_index[fx.name]
+          if ImGui.Selectable(ctx, fx.name .. '##' .. i, p ~= nil) then
+            if p then remove_plugin(p) else add_plugin(fx.name) end
+          end
+        end
+      end
+    end
+    ImGui.EndChild(ctx)
+
+    ImGui.AlignTextToFramePadding(ctx)
+    ImGui.TextDisabled(ctx, ('%d shown  |  %d in picker  |  click to add or remove'):format(#list, #lib.plugins))
+    ImGui.SameLine(ctx)
+    _, settings.capture_on_add = ImGui.Checkbox(ctx, 'Capture screenshots for new plugins', settings.capture_on_add)
+    local close_w, rescan_w = button_width('Close'), button_width('Rescan')
+    local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+    ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - close_w - rescan_w - sp - 16)
+    if ImGui.Button(ctx, 'Rescan') then installed = scan_installed(); add_cache.key = nil end
+    ImGui.SameLine(ctx)
+    if ImGui.Button(ctx, 'Close') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
+      ImGui.CloseCurrentPopup(ctx)
+    end
+    ImGui.EndPopup(ctx)
+  end
+  if was_open and not state.add_open then on_add_closed() end
+end
+
+local function draw_rename_modal()
+  if state.open_rename then
+    state.open_rename = false
+    state.rename_focus = true
+    ImGui.OpenPopup(ctx, 'Rename plugin')
+  end
+  if ImGui.BeginPopupModal(ctx, 'Rename plugin', true, ImGui.WindowFlags_AlwaysAutoResize) then
+    local p = state.rename_p
+    ImGui.TextDisabled(ctx, p.name)
+    if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
+    ImGui.SetNextItemWidth(ctx, 380)
+    local enter
+    enter, state.rename_text = ImGui.InputText(ctx, '##rename', state.rename_text,
+      ImGui.InputTextFlags_EnterReturnsTrue | ImGui.InputTextFlags_AutoSelectAll)
+    if ImGui.Button(ctx, 'OK') or enter then
+      p.label = trim(state.rename_text)
+      prepare_plugin(p)
+      save_lib()
+      ImGui.CloseCurrentPopup(ctx)
+    end
+    ImGui.SameLine(ctx)
+    if ImGui.Button(ctx, 'Reset to original') then state.rename_text = default_label(p.name) end
+    ImGui.SameLine(ctx)
+    if ImGui.Button(ctx, 'Cancel') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
+    ImGui.EndPopup(ctx)
+  end
+end
+
+local function draw_groups_modal()
+  if state.open_groups then
+    state.open_groups = false
+    state.group_edit = {}
+    state.new_group = ''
+    ImGui.OpenPopup(ctx, 'Edit groups')
+  end
+  if ImGui.BeginPopupModal(ctx, 'Edit groups', true, ImGui.WindowFlags_AlwaysAutoResize) then
+    ImGui.TextDisabled(ctx, 'Rename, reorder or delete groups. Deleting a group keeps its plugins.')
+    local structural = false
+    for i, g in ipairs(lib.groups) do
+      ImGui.PushID(ctx, i)
+      state.group_edit[i] = state.group_edit[i] or g
+      ImGui.SetNextItemWidth(ctx, 240)
+      local rv, txt = ImGui.InputText(ctx, '##name', state.group_edit[i])
+      if rv then state.group_edit[i] = txt end
+      if ImGui.IsItemDeactivatedAfterEdit(ctx) then
+        rename_group(i, state.group_edit[i])
+        state.group_edit[i] = lib.groups[i]
+      end
+      local n = 0
+      for _, p in ipairs(lib.plugins) do if has_group(p, g) then n = n + 1 end end
+      ImGui.SameLine(ctx)
+      ImGui.TextDisabled(ctx, ('%3d'):format(n))
+      ImGui.SameLine(ctx)
+      if ImGui.ArrowButton(ctx, '##up', ImGui.Dir_Up) and i > 1 then
+        lib.groups[i], lib.groups[i - 1] = lib.groups[i - 1], lib.groups[i]
+        structural = true
+      end
+      ImGui.SameLine(ctx)
+      if ImGui.ArrowButton(ctx, '##down', ImGui.Dir_Down) and i < #lib.groups then
+        lib.groups[i], lib.groups[i + 1] = lib.groups[i + 1], lib.groups[i]
+        structural = true
+      end
+      ImGui.SameLine(ctx)
+      if ImGui.Button(ctx, 'Delete') then
+        delete_group(i)
+        structural = true
+      end
+      ImGui.PopID(ctx)
+      if structural then break end
+    end
+    if structural then
+      state.group_edit = {}
+      save_lib()
+    end
+
+    ImGui.Separator(ctx)
+    ImGui.SetNextItemWidth(ctx, 240)
+    local enter
+    enter, state.new_group = ImGui.InputTextWithHint(ctx, '##newgroup', 'New group name', state.new_group,
+      ImGui.InputTextFlags_EnterReturnsTrue)
+    ImGui.SameLine(ctx)
+    if ImGui.Button(ctx, 'Add group') or enter then
+      local name = trim(state.new_group)
+      if name ~= '' and not group_exists(name) then
+        lib.groups[#lib.groups + 1] = name
+        save_lib()
+      end
+      state.new_group = ''
+    end
+    ImGui.Separator(ctx)
+    if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
+    ImGui.EndPopup(ctx)
+  end
+end
+
+local function draw_settings_modal()
+  if state.open_settings then
+    state.open_settings = false
+    ImGui.OpenPopup(ctx, 'Settings')
+  end
+  if not ImGui.BeginPopupModal(ctx, 'Settings', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local s = settings
+  local _, rv
+  local W = 260
+
+  ImGui.SeparatorText(ctx, 'Grid')
+  ImGui.SetNextItemWidth(ctx, W); _, s.tile_width = ImGui.SliderInt(ctx, 'Minimum tile width', s.tile_width, 100, 420)
+  ImGui.SetNextItemWidth(ctx, W); _, s.image_aspect = ImGui.SliderDouble(ctx, 'Image height', s.image_aspect, 0.35, 1.2, '%.2f x width')
+  ImGui.SetNextItemWidth(ctx, W); _, s.tile_spacing = ImGui.SliderInt(ctx, 'Tile spacing', s.tile_spacing, 4, 32)
+  ImGui.SetNextItemWidth(ctx, W); _, s.label_lines = ImGui.SliderInt(ctx, 'Label lines', s.label_lines, 1, 4)
+  ImGui.SetNextItemWidth(ctx, W); _, s.font_size = ImGui.SliderInt(ctx, 'Font size', s.font_size, 11, 22)
+  if ImGui.RadioButton(ctx, 'Crop images to fill', s.image_fill) then s.image_fill = true end
+  ImGui.SameLine(ctx)
+  if ImGui.RadioButton(ctx, 'Fit whole image', not s.image_fill) then s.image_fill = false end
+  _, s.show_type_badge = ImGui.Checkbox(ctx, 'Show plugin type badge (VST3, AU...)', s.show_type_badge)
+
+  ImGui.SeparatorText(ctx, 'Window')
+  ImGui.SetNextItemWidth(ctx, W); rv, s.win_w = ImGui.SliderInt(ctx, 'Width', math.floor(s.win_w), 420, 2600)
+  if rv then state.apply_size = true end
+  ImGui.SetNextItemWidth(ctx, W); rv, s.win_h = ImGui.SliderInt(ctx, 'Height', math.floor(s.win_h), 300, 1800)
+  if rv then state.apply_size = true end
+  _, s.open_at_mouse = ImGui.Checkbox(ctx, 'Open at mouse position (otherwise centered)', s.open_at_mouse)
+
+  ImGui.SeparatorText(ctx, 'Behavior')
+  _, s.close_after_insert = ImGui.Checkbox(ctx, 'Close after inserting a plugin', s.close_after_insert)
+  _, s.float_after_insert = ImGui.Checkbox(ctx, 'Open the plugin window after inserting', s.float_after_insert)
+  _, s.capture_on_add = ImGui.Checkbox(ctx, 'Capture screenshots automatically for newly added plugins', s.capture_on_add)
+
+  ImGui.SeparatorText(ctx, 'Screenshots')
+  if not HAS_JS then
+    ImGui.TextColored(ctx, 0xFF7070FF, 'js_ReaScriptAPI is not installed: screenshots are disabled.')
+  end
+  ImGui.SetNextItemWidth(ctx, W); _, s.capture_delay = ImGui.SliderDouble(ctx, 'Wait before capture', s.capture_delay, 0.3, 6, '%.1f s')
+  if IS_MAC then
+    ImGui.SetNextItemWidth(ctx, W); _, s.capture_max_px = ImGui.SliderInt(ctx, 'Max image size', s.capture_max_px, 200, 1600, '%d px')
+  end
+  ImGui.SetNextItemWidth(ctx, W); _, s.capture_crop_top = ImGui.SliderInt(ctx, 'Crop from top', s.capture_crop_top, 0, 120, '%d px')
+  local missing = {}
+  for _, p in ipairs(lib.plugins) do if not p.shot then missing[#missing + 1] = p end end
+  ImGui.BeginDisabled(ctx, not HAS_JS)
+  if ImGui.Button(ctx, ('Capture missing (%d)'):format(#missing)) then
+    capture_start(missing, 'auto')
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, ('Recapture all (%d)'):format(#lib.plugins)) then
+    capture_start(lib.plugins, 'auto')
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndDisabled(ctx)
+  if IS_MAC then
+    ImGui.TextDisabled(ctx, 'macOS: REAPER needs Screen Recording permission\n(System Settings > Privacy & Security).')
+  end
+
+  ImGui.SeparatorText(ctx, 'Colors')
+  local cflags = ImGui.ColorEditFlags_NoInputs
+  local color_rows = {
+    { 'col_accent', 'Accent' }, { 'col_bg', 'Background' }, { 'col_frame', 'Buttons / fields' },
+    { 'col_tile', 'Tile' }, { 'col_tile_hover', 'Tile (hover)' }, { 'col_text', 'Text' },
+  }
+  for i, c in ipairs(color_rows) do
+    if i % 3 ~= 1 then ImGui.SameLine(ctx, ((i - 1) % 3) * 170 + 16) end
+    _, s[c[1]] = ImGui.ColorEdit4(ctx, c[2], s[c[1]], cflags)
+  end
+  if ImGui.Button(ctx, 'Reset colors') then
+    for k, v in pairs(DEFAULT_COLORS) do s[k] = v end
+  end
+
+  ImGui.Separator(ctx)
+  if ImGui.Button(ctx, 'Open data folder') then
+    if r.CF_ShellExecute then r.CF_ShellExecute(DATA_DIR)
+    elseif IS_MAC then os.execute('open "' .. DATA_DIR .. '"') end
+  end
+  ImGui.SameLine(ctx)
+  ImGui.TextDisabled(ctx, SCRIPT_NAME .. ' v' .. VERSION)
+  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - button_width('Done') - 16)
+  if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
+    save_settings()
+    wrap_cache = {}
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
+------------------------------------------------------------------------
+-- Keyboard
+------------------------------------------------------------------------
+local function handle_keys(list, popup_was_open)
+  if popup_was_open or any_popup_open() then return end
+  if not ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows) then return end
+  local n = #list
+  local function move(d)
+    if n == 0 then return end
+    state.sel = math.max(1, math.min(n, state.sel + d))
+    state.scroll_to_sel = true
+  end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then state.open = false return end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter) then
+    if list[state.sel] then activate_plugin(list[state.sel]) end
+    return
+  end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Tab) then
+    cycle_tab(ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) and -1 or 1)
+  end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_DownArrow) then move(state.cols) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_UpArrow) then move(-state.cols) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_RightArrow) then move(1) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_LeftArrow) then move(-1) end
+end
+
+------------------------------------------------------------------------
+-- Main window
+------------------------------------------------------------------------
+local function place_window()
+  local w, h = settings.win_w, settings.win_h
+  ImGui.SetNextWindowSize(ctx, w, h, ImGui.Cond_Always)
+  local x1, y1, x2, y2 = main_window_rect()
+  local x, y
+  if settings.open_at_mouse then
+    local mx, my = ImGui.PointConvertNative(ctx, r.GetMousePosition())
+    x, y = mx - w / 2, my - 40
+  else
+    x, y = (x1 + x2 - w) / 2, (y1 + y2 - h) / 2
+  end
+  x = math.max(x1, math.min(x, x2 - w))
+  y = math.max(y1, math.min(y, y2 - h))
+  ImGui.SetNextWindowPos(ctx, x, y, ImGui.Cond_Always)
+  ImGui.SetNextWindowFocus(ctx)
+end
+
+local MAIN_FLAGS = ImGui.WindowFlags_NoTitleBar | ImGui.WindowFlags_NoCollapse | ImGui.WindowFlags_NoDocking
+  | ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse | ImGui.WindowFlags_NoSavedSettings
+
+local function draw_main()
+  if state.place_window then
+    state.place_window = false
+    place_window()
+  elseif state.apply_size then
+    state.apply_size = false
+    ImGui.SetNextWindowSize(ctx, settings.win_w, settings.win_h, ImGui.Cond_Always)
+  end
+  if state.refocus then
+    state.refocus = false
+    ImGui.SetNextWindowFocus(ctx)
+  end
+  ImGui.SetNextWindowSizeConstraints(ctx, 420, 300, 1e5, 1e5)
+  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, MAIN_FLAGS)
+  if visible then
+    local win_w, win_h = ImGui.GetWindowSize(ctx)
+    if not ImGui.IsPopupOpen(ctx, 'Settings') then settings.win_w, settings.win_h = win_w, win_h end
+
+    local popup_was_open = any_popup_open()
+    local list = compute_filtered()
+    if state.sel > #list then state.sel = #list end
+    if state.sel < 1 and #list > 0 then state.sel = 1 end
+
+    draw_header()
+    draw_tabs()
+    ImGui.Separator(ctx)
+    local footer_h = ImGui.GetFrameHeightWithSpacing(ctx)
+    local _, avail_h = ImGui.GetContentRegionAvail(ctx)
+    draw_grid(list, avail_h - footer_h)
+    draw_footer(#list)
+
+    draw_add_modal(win_w, win_h)
+    draw_rename_modal()
+    draw_groups_modal()
+    draw_settings_modal()
+    handle_keys(list, popup_was_open)
+  end
+  ImGui.End(ctx)
+end
+
+local function loop()
+  state.frame = state.frame + 1
+  loads_this_frame = 0
+  if not ImGui.IsMouseDown(ctx, 0) then state.dragging = nil end
+
+  ImGui.PushFont(ctx, nil, settings.font_size)
+  local n_colors, n_vars = push_theme()
+  if cap then draw_capture_ui() else draw_main() end
+  ImGui.PopStyleVar(ctx, n_vars)
+  ImGui.PopStyleColor(ctx, n_colors)
+  ImGui.PopFont(ctx)
+
+  if cap then process_capture() end
+  if state.open then r.defer(loop) end
+end
+
+local function on_exit()
+  if cap then capture_close_current() end
+  save_settings()
+  if r.set_action_options then r.set_action_options(8) end
+end
+
+-- Running the action again while it's open closes it (toggle).
+if r.set_action_options then r.set_action_options(1 | 4) end
+r.atexit(on_exit)
+r.defer(loop)

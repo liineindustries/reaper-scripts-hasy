@@ -1,0 +1,32 @@
+# Plugin Picker
+
+A Studio One–style visual plugin picker for REAPER. Personal use.
+
+## Requirements
+
+- ReaImGui 0.10+ (ReaPack → ReaTeam Extensions)
+- js_ReaScriptAPI (for screenshots)
+- macOS: give REAPER **Screen Recording** permission (System Settings → Privacy & Security) so screenshots work.
+
+## Install
+
+Actions → New action → Load ReaScript… → `hasy_Plugin Picker.lua`, then bind it to a key.
+Running the action again while the picker is open closes it.
+
+## Use
+
+- **Add Plugin**: pick the plugins you actually use from the installed list (click to add or remove).
+  New plugins get a screenshot automatically (can be turned off). If a group tab is open, new plugins join that group.
+- **Click a tile**: insert on selected tracks (or the last touched track).
+  `Opt/Alt+click`: insert on selected items (take FX). `Shift+click`: keep the picker open.
+- **Keyboard**: type to search, arrows to move, `Enter` to insert, `Tab`/`Shift+Tab` to switch group, `Esc` to close.
+- **Search**: words are matched together; `!comp` filters to groups starting with "comp".
+- **Right-click a tile**: groups, rename, capture screenshot (auto or manual), image from file, remove.
+- **Cmd/Ctrl+drag**: reorder tiles, or drop a tile on a group tab to add it to that group.
+- **Edit**: create, rename, reorder and delete groups.
+- **Settings**: tile size, image size, colors, window size, behaviour, batch screenshot capture.
+
+## Data
+
+Stored in `<REAPER resource path>/Data/hasy_PluginPicker/`:
+`library.lua` (plugins, groups, order), `settings.lua`, `screenshots/`.
