@@ -1,9 +1,13 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.3
+-- @version 0.1.4
 -- @changelog
---   Fix sidebar folders showing a number instead of their name.
---   Folders in the sidebar now open with the arrow and show as selected again.
+--   New layout for narrow windows (docked at the side of REAPER):
+--   - Folders sit above the list; drag the handle under them to resize.
+--   - Search gets its own row, with the filters below it.
+--   - The list shows name and length; search results show the folder under the name.
+--   - Preview controls, footer and the empty screen shrink to fit.
+--   The window can now be made as narrow as 260 px.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -14,7 +18,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.3'
+local VERSION = '0.1.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -103,6 +107,7 @@ local DEFAULT_COLORS = {
 local DEFAULT_SETTINGS = {
   font_size = 14,
   sidebar_w = 250,
+  tree_h = 220,           -- folder panel height in the narrow (stacked) layout
   show_sidebar = true,
   autoplay = true,
   loop = false,
@@ -349,7 +354,11 @@ local state = {
   toast = nil, toast_t = 0,
   search_active = false,
   focus_search = false,
+  compact = false,    -- narrow window (docked at the side): stacked layout
 }
+
+-- Below this width the browser stacks folders above the list instead of beside it.
+local COMPACT_W = 600
 
 local function toast(msg)
   state.toast = msg
@@ -1177,7 +1186,9 @@ local function draw_sidebar(w, h)
 
     ImGui.Dummy(ctx, 0, 12)
     ImGui.PushFont(ctx, nil, settings.font_size * 0.85)
-    ImGui.TextColored(ctx, dim_text(0.3), 'Tip: drag folders here from ' .. FILE_MANAGER)
+    ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.3))
+    ImGui.TextWrapped(ctx, 'Tip: drag folders here from ' .. FILE_MANAGER)
+    ImGui.PopStyleColor(ctx)
     ImGui.PopFont(ctx)
 
     ImGui.PopStyleVar(ctx, 2)
@@ -1201,6 +1212,23 @@ local function draw_splitter(h)
     ImGui.DrawList_AddLine(dl, x1 + 5, y1 + 8, x1 + 5, y1 + h - 8, with_alpha(settings.col_accent, active and 0.9 or 0.5), 2)
   end
   ImGui.SameLine(ctx, 0, 0)
+end
+
+-- Drag handle under the folder panel in the stacked layout.
+local SPLIT_H = 8
+local function draw_hsplitter(max_h)
+  ImGui.InvisibleButton(ctx, '##hsplit', ImGui.GetContentRegionAvail(ctx), SPLIT_H)
+  local hovered, active = ImGui.IsItemHovered(ctx), ImGui.IsItemActive(ctx)
+  if hovered or active then ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeNS) end
+  if active then
+    local _, dy = ImGui.GetMouseDelta(ctx)
+    settings.tree_h = math.max(80, math.min(max_h, settings.tree_h + dy))
+  end
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local x2 = ImGui.GetItemRectMax(ctx)
+  local cx, cy = (x1 + x2) / 2, y1 + SPLIT_H / 2
+  local col = (hovered or active) and with_alpha(settings.col_accent, active and 0.9 or 0.6) or dim_text(0.18)
+  ImGui.DrawList_AddLine(ImGui.GetWindowDrawList(ctx), cx - 18, cy, cx + 18, cy, col, 2)
 end
 
 ------------------------------------------------------------------------
@@ -1295,11 +1323,20 @@ local function draw_topbar()
   end
 
   -- row 2: search, scope, type filter
+  -- (narrow window: search gets its own row, the filters go on the row below)
   local type_w = segmented_width(TYPE_OPTIONS)
   local scope_w = segmented_width(SCOPE_OPTIONS)
   avail = ImGui.GetContentRegionAvail(ctx)
-  local show_scope = state.loc and state.loc.kind == 'folder' and avail > 520
-  local search_w = avail - type_w - sp - (show_scope and (scope_w + sp) or 0)
+  local row_x = ImGui.GetCursorPosX(ctx)
+  local compact = state.compact
+  local in_folder = state.loc and state.loc.kind == 'folder'
+  local show_scope
+  if compact then
+    show_scope = in_folder and scope_w + sp + type_w <= avail
+  else
+    show_scope = in_folder and avail > 520
+  end
+  local search_w = compact and avail or (avail - type_w - sp - (show_scope and (scope_w + sp) or 0))
 
   if state.focus_search or state.frame <= 2 then
     ImGui.SetKeyboardFocusHere(ctx)
@@ -1329,11 +1366,15 @@ local function draw_topbar()
   if changed then state.list_dirty = true; state.sel = 0 end
 
   if show_scope then
-    ImGui.SameLine(ctx)
+    if not compact then ImGui.SameLine(ctx) end
     local v = segmented('scope', SCOPE_OPTIONS, settings.search_scope)
     if v ~= settings.search_scope then settings.search_scope = v; state.list_dirty = true end
   end
-  ImGui.SameLine(ctx)
+  if compact then
+    if show_scope then ImGui.SameLine(ctx, row_x + avail - type_w) end
+  else
+    ImGui.SameLine(ctx)
+  end
   local t = segmented('type', TYPE_OPTIONS, settings.type_filter)
   if t ~= settings.type_filter then settings.type_filter = t; state.list_dirty = true end
 end
@@ -1355,7 +1396,11 @@ local function update_sort()
   end
 end
 
-local function draw_row(dl, e, i, row_h)
+local function entry_location(e)
+  return (e.root and e.root.name or '') .. (e.rel ~= '' and ((e.root and '  /  ' or '') .. display_name(e.rel)) or '')
+end
+
+local function draw_row(dl, e, i, row_h, two_line)
   local line_h = ImGui.GetTextLineHeight(ctx)
   local selected = state.sel == i
   local playing = state.play_pos ~= nil and prev.path == e.path
@@ -1418,12 +1463,18 @@ local function draw_row(dl, e, i, row_h)
     end
   end
 
-  -- column 1: name
+  -- column 1: name (narrow window: the folder goes on a second line)
   if ImGui.TableNextColumn(ctx) then
     local x = ImGui.GetCursorScreenPos(ctx)
     if e.kind == 'dir' then
       ImGui.DrawList_AddText(dl, x, text_y, settings.col_text, display_name(e.name))
     else
+      local cy, text_y = cy, text_y
+      if two_line then
+        text_y = y0 + (row_h - line_h * 2 - 2) / 2
+        cy = text_y + line_h / 2
+        ImGui.DrawList_AddText(dl, x + line_h + 6, text_y + line_h + 2, dim_text(0.4), entry_location(e))
+      end
       if playing then
         icon_playing(dl, x, cy, line_h * 0.8, settings.col_accent)
       elseif e.kind == 'midi' then
@@ -1449,8 +1500,7 @@ local function draw_row(dl, e, i, row_h)
   -- column 2: folder (search results, favorites, recent)
   if ImGui.TableNextColumn(ctx) and e.kind ~= 'dir' then
     local x = ImGui.GetCursorScreenPos(ctx)
-    local where = (e.root and e.root.name or '') .. (e.rel ~= '' and ((e.root and '  /  ' or '') .. display_name(e.rel)) or '')
-    ImGui.DrawList_AddText(dl, x, text_y, dim_text(0.45), where)
+    ImGui.DrawList_AddText(dl, x, text_y, dim_text(0.45), entry_location(e))
   end
 
   -- columns 3-5: length, format, size (loaded lazily)
@@ -1471,10 +1521,17 @@ end
 local function draw_table(h)
   local list = state.list
   local fh = ImGui.GetFrameHeight(ctx)
-  local row_h = math.floor(ImGui.GetTextLineHeight(ctx) + 12)
-  ImGui.PushStyleVar(ctx, ImGui.StyleVar_CellPadding, 8, 0)
+  local compact = state.compact
+  local show_folder = searching() or (state.loc and state.loc.kind ~= 'folder')
+  -- Narrow window: no Folder column; the folder shows under the name instead.
+  local two_line = compact and show_folder
+  local lh0 = ImGui.GetTextLineHeight(ctx)
+  local row_h = math.floor(two_line and (lh0 * 2 + 14) or (lh0 + 12))
+  -- The narrow layout is its own table, so each keeps its own column widths and hidden columns.
+  local hide_narrow = compact and ImGui.TableColumnFlags_DefaultHide or 0
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_CellPadding, compact and 6 or 8, 0)
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 8, 0)
-  if ImGui.BeginTable(ctx, '##samples', 6, TABLE_FLAGS, 0, h) then
+  if ImGui.BeginTable(ctx, compact and '##samples_narrow' or '##samples', 6, TABLE_FLAGS, 0, h) then
     local lh = ImGui.GetTextLineHeight(ctx)
     local ch_w = ImGui.CalcTextSize(ctx, '0')
     ImGui.TableSetupColumn(ctx, '', ImGui.TableColumnFlags_WidthFixed | ImGui.TableColumnFlags_NoSort
@@ -1484,11 +1541,11 @@ local function draw_table(h)
       | ImGui.TableColumnFlags_NoHide, 3, SORT_NAME)
     ImGui.TableSetupColumn(ctx, 'Folder', ImGui.TableColumnFlags_WidthStretch, 1.6, SORT_FOLDER)
     ImGui.TableSetupColumn(ctx, 'Length', ImGui.TableColumnFlags_WidthFixed | ImGui.TableColumnFlags_PreferSortDescending, ch_w * 8, SORT_LEN)
-    ImGui.TableSetupColumn(ctx, 'Format', ImGui.TableColumnFlags_WidthFixed, ch_w * 12, SORT_FORMAT)
-    ImGui.TableSetupColumn(ctx, 'Size', ImGui.TableColumnFlags_WidthFixed | ImGui.TableColumnFlags_PreferSortDescending, ch_w * 8, SORT_SIZE)
+    ImGui.TableSetupColumn(ctx, 'Format', ImGui.TableColumnFlags_WidthFixed | hide_narrow, ch_w * 12, SORT_FORMAT)
+    ImGui.TableSetupColumn(ctx, 'Size', ImGui.TableColumnFlags_WidthFixed | ImGui.TableColumnFlags_PreferSortDescending
+      | hide_narrow, ch_w * 8, SORT_SIZE)
     ImGui.TableSetupScrollFreeze(ctx, 0, 1)
-    local show_folder = searching() or (state.loc and state.loc.kind ~= 'folder')
-    ImGui.TableSetColumnEnabled(ctx, 2, show_folder and true or false)
+    ImGui.TableSetColumnEnabled(ctx, 2, (show_folder and not compact) and true or false)
     update_sort()
 
     ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.55))
@@ -1501,7 +1558,7 @@ local function draw_table(h)
     while ImGui.ListClipper_Step(clipper) do
       local s, e = ImGui.ListClipper_GetDisplayRange(clipper)
       for i = s + 1, e do
-        draw_row(dl, list[i], i, row_h)
+        draw_row(dl, list[i], i, row_h, two_line)
         if state.scroll_to_sel and i == state.sel then
           ImGui.SetScrollHereY(ctx, 0.5)
           state.scroll_to_sel = false
@@ -1521,7 +1578,9 @@ local function draw_table(h)
       elseif state.loc and state.loc.kind == 'recent' then msg = 'Samples you insert will show up here.'
       elseif state.loc and state.loc.root._missing then msg = 'This folder can\'t be found. Is the drive connected?'
       else msg = 'This folder has no samples.' end
-      ImGui.TextColored(ctx, dim_text(0.45), msg)
+      ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.45))
+      ImGui.TextWrapped(ctx, msg)
+      ImGui.PopStyleColor(ctx)
     end
     ImGui.EndTable(ctx)
   end
@@ -1580,8 +1639,9 @@ local function draw_preview_panel(h)
     local fh = ImGui.GetFrameHeight(ctx)
     local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
     local pos = e and prev.path == e.path and state.play_pos or nil
+    local compact = state.compact
 
-    -- title + details
+    -- title + details (narrow window: on two lines)
     if e then
       local t = info[e.path]
       if t == nil then load_info(e); t = info[e.path] end
@@ -1593,10 +1653,13 @@ local function draw_preview_panel(h)
       if t and t.bits and t.bits > 0 then add(t.bits .. '-bit') end
       add(fmt_size(t))
       add(e.ext:upper())
-      ImGui.SameLine(ctx, 0, 12)
+      if not compact then ImGui.SameLine(ctx, 0, 12) end
       ImGui.TextColored(ctx, dim_text(0.45), table.concat(details, '   '))
     else
       ImGui.TextColored(ctx, dim_text(0.4), 'Select a sample to preview it')
+      if compact then
+        if HAS_PREVIEW then ImGui.NewLine(ctx) else ImGui.TextColored(ctx, 0xFF8A7AFF, 'Install SWS to preview') end
+      end
     end
     if e and e.kind == 'audio' and (not wave or wave.path ~= e.path) then wave_load(e) end
 
@@ -1630,26 +1693,43 @@ local function draw_preview_panel(h)
       settings.loop = not settings.loop
       if prev.h then r.CF_Preview_SetValue(prev.h, 'B_LOOP', settings.loop and 1 or 0) end
     end
-    ImGui.SameLine(ctx)
-    local auto = segmented('auto', { { 'on', 'Auto-play', 'Play samples when you select them' } }, settings.autoplay and 'on' or 'off')
-    if auto == 'on' and ImGui.IsItemClicked(ctx, 0) then settings.autoplay = not settings.autoplay end
-    ImGui.SameLine(ctx, 0, 14)
-    ImGui.SetNextItemWidth(ctx, math.min(160, math.max(80, avail_w * 0.18)))
-    local vol_pct = math.floor(settings.volume * 100 + 0.5)
-    local changed
-    changed, vol_pct = ImGui.SliderInt(ctx, '##vol', vol_pct, 0, 100, 'Vol %d%%')
-    if changed then
-      settings.volume = vol_pct / 100
-      if prev.h then r.CF_Preview_SetValue(prev.h, 'D_VOLUME', settings.volume) end
+    -- Narrow window: shorter label, the volume slider takes the free space,
+    -- and Auto-play is dropped (it's also in Settings) if there's no room.
+    local insert_w = button_width('Insert')
+    local right_w = fh + sp + insert_w
+    local auto_label = compact and 'Auto' or 'Auto-play'
+    local auto_w = button_width(auto_label)
+    local vol_w = math.min(160, math.max(80, avail_w * 0.18))
+    local show_auto = true
+    if compact then
+      local rest = avail_w - (fh + sp) * 2 - right_w - sp
+      show_auto = rest - auto_w - sp >= 70
+      vol_w = rest - (show_auto and (auto_w + sp) or 0)
+    end
+    if show_auto then
+      ImGui.SameLine(ctx)
+      local auto = segmented('auto', { { 'on', auto_label, 'Play samples when you select them' } }, settings.autoplay and 'on' or 'off')
+      if auto == 'on' and ImGui.IsItemClicked(ctx, 0) then settings.autoplay = not settings.autoplay end
+    end
+    if vol_w >= 40 then
+      ImGui.SameLine(ctx, 0, compact and sp or 14)
+      ImGui.SetNextItemWidth(ctx, vol_w)
+      local vol_pct = math.floor(settings.volume * 100 + 0.5)
+      local changed
+      changed, vol_pct = ImGui.SliderInt(ctx, '##vol', vol_pct, 0, 100, compact and '%d%%' or 'Vol %d%%')
+      if ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, 'Preview volume') end
+      if changed then
+        settings.volume = vol_pct / 100
+        if prev.h then r.CF_Preview_SetValue(prev.h, 'D_VOLUME', settings.volume) end
+      end
     end
 
-    if not HAS_PREVIEW then
+    if not HAS_PREVIEW and not compact then
       ImGui.SameLine(ctx, 0, 14)
       ImGui.AlignTextToFramePadding(ctx)
       ImGui.TextColored(ctx, 0xFF8A7AFF, 'Install SWS to preview')
     end
 
-    local insert_w = button_width('Insert')
     ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - ImGui.GetStyleVar(ctx, ImGui.StyleVar_WindowPadding) - insert_w - fh - sp)
     ImGui.BeginDisabled(ctx, not e)
     local fav = e and lib.favorites[e.path]
@@ -1680,7 +1760,9 @@ local function draw_footer()
   local settings_w = button_width('Settings')
   local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
   local credit_w = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
-  local credit_x = start_x + avail - settings_w - 16 - credit_w
+  -- Narrow window: drop the credit and the shortcut hints so the count stays readable.
+  local show_credit = avail - settings_w - 16 - credit_w >= 200
+  local credit_x = show_credit and (start_x + avail - settings_w - 16 - credit_w) or (start_x + avail - settings_w)
 
   local text, col
   if state.toast and r.time_precise() - state.toast_t < 4 then
@@ -1699,7 +1781,7 @@ local function draw_footer()
       local total = 0
       for _, idx in pairs(indexes) do total = total + #idx.files end
       text = text .. ('   |   indexing... %d files'):format(total)
-    else
+    elseif not state.compact then
       text = text .. '   |   Double-click or Enter: insert   |   Drag onto a track   |   Space: play / stop'
     end
   end
@@ -1709,10 +1791,12 @@ local function draw_footer()
   ImGui.TextColored(ctx, col, text)
   ImGui.PopClipRect(ctx)
 
-  ImGui.SameLine(ctx, credit_x)
-  ImGui.TextDisabled(ctx, credit_pre)
-  ImGui.SameLine(ctx, 0, 0)
-  ImGui.TextColored(ctx, settings.col_accent, credit_name)
+  if show_credit then
+    ImGui.SameLine(ctx, credit_x)
+    ImGui.TextDisabled(ctx, credit_pre)
+    ImGui.SameLine(ctx, 0, 0)
+    ImGui.TextColored(ctx, settings.col_accent, credit_name)
+  end
   ImGui.SameLine(ctx, start_x + avail - settings_w)
   if ImGui.Button(ctx, 'Settings') then state.open_settings = true end
 end
@@ -1730,20 +1814,37 @@ local function draw_empty_state(h)
     local cy = y0 + h * 0.38
     local cx = x0 + w / 2
     icon_folder(dl, cx - lh * 1.6, cy - lh * 2.2, lh * 3.2, with_alpha(settings.col_accent, 0.85))
+    -- Centered text, wrapped to the panel width. Returns the y below it.
     local function centered(text, y, col)
-      local tw = ImGui.CalcTextSize(ctx, text)
-      ImGui.DrawList_AddText(dl, cx - tw / 2, y, col, text)
+      local line = ''
+      local function flush()
+        local tw = ImGui.CalcTextSize(ctx, line)
+        ImGui.DrawList_AddText(dl, cx - tw / 2, y, col, line)
+        y = y + lh + 2
+      end
+      for word in text:gmatch('%S+') do
+        local try = line == '' and word or (line .. ' ' .. word)
+        if line ~= '' and ImGui.CalcTextSize(ctx, try) > w - 32 then
+          flush()
+          line = word
+        else
+          line = try
+        end
+      end
+      if line ~= '' then flush() end
+      return y
     end
-    centered('Your sample library is empty', cy + lh * 0.4, settings.col_text)
-    centered('Add the folders where you keep your samples. Nothing is copied or moved.', cy + lh * 1.9, dim_text(0.5))
+    local y = centered('Your sample library is empty', cy + lh * 0.4, settings.col_text)
+    y = centered('Add the folders where you keep your samples. Nothing is copied or moved.', y + lh * 0.5, dim_text(0.5))
     local bw = button_width('Add sample folder')
-    ImGui.SetCursorScreenPos(ctx, cx - bw / 2, cy + lh * 3.6)
+    local by = y + lh * 0.7
+    ImGui.SetCursorScreenPos(ctx, cx - bw / 2, by)
     ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.85))
     ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, lighten(settings.col_accent, 0.15))
     ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0x101214FF)
     if ImGui.Button(ctx, 'Add sample folder') then browse_for_folder() end
     ImGui.PopStyleColor(ctx, 3)
-    centered('or drag folders here from ' .. FILE_MANAGER, cy + lh * 3.6 + ImGui.GetFrameHeight(ctx) + 10, dim_text(0.35))
+    centered('or drag folders here from ' .. FILE_MANAGER, by + ImGui.GetFrameHeight(ctx) + 10, dim_text(0.35))
   end
   ImGui.EndChild(ctx)
   accept_folder_drop()
@@ -1819,7 +1920,7 @@ local function draw_settings_modal()
     { 'col_frame', 'Buttons / fields' }, { 'col_text', 'Text' },
   }
   for i, c in ipairs(color_rows) do
-    if i % 3 ~= 1 then ImGui.SameLine(ctx, ((i - 1) % 3) * 170 + 16) end
+    if i % 2 == 0 then ImGui.SameLine(ctx, 170) end
     _, s[c[1]] = ImGui.ColorEdit4(ctx, c[2], s[c[1]], cflags)
   end
   if ImGui.Button(ctx, 'Reset colors') then
@@ -1907,8 +2008,8 @@ end
 local WINDOW_FLAGS = ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse | ImGui.WindowFlags_NoCollapse
 
 local function draw_main()
-  ImGui.SetNextWindowSize(ctx, 980, 640, ImGui.Cond_FirstUseEver)
-  ImGui.SetNextWindowSizeConstraints(ctx, 420, 320, 1e5, 1e5)
+  ImGui.SetNextWindowSize(ctx, 420, 760, ImGui.Cond_FirstUseEver)
+  ImGui.SetNextWindowSizeConstraints(ctx, 260, 320, 1e5, 1e5)
   local visible, open = ImGui.Begin(ctx, SCRIPT_NAME .. '###hasy_sample_browser', true, WINDOW_FLAGS)
   if not open then state.open = false end
   if visible then
@@ -1919,22 +2020,35 @@ local function draw_main()
 
     if state.list_dirty or (state.indexing and r.time_precise() - state.list_t > 0.3) then rebuild_list() end
 
+    local win_w = ImGui.GetContentRegionAvail(ctx)
+    state.compact = win_w < COMPACT_W
+
     if #lib.roots == 0 then
       draw_empty_state(body_h)
     else
-      if settings.show_sidebar then
-        local win_w = ImGui.GetContentRegionAvail(ctx)
+      local content_h = body_h
+      if settings.show_sidebar and state.compact then
+        -- Narrow window (docked at the side): folders on top, list below.
+        local _, spy = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+        local max_tree = math.max(80, body_h - 280)
+        local th = math.max(80, math.min(settings.tree_h, max_tree))
+        draw_sidebar(0, th)
+        draw_hsplitter(max_tree)
+        content_h = body_h - th - SPLIT_H - spy * 2
+      elseif settings.show_sidebar then
         local sw = math.min(settings.sidebar_w, win_w * 0.6)
         draw_sidebar(sw, body_h)
         draw_splitter(body_h)
       end
-      if ImGui.BeginChild(ctx, '##content', 0, body_h, ImGui.ChildFlags_None,
+      if ImGui.BeginChild(ctx, '##content', 0, content_h, ImGui.ChildFlags_None,
           ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse) then
         draw_topbar()
         local fh = ImGui.GetFrameHeight(ctx)
         local lh = ImGui.GetTextLineHeight(ctx)
         local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+        local _, spy = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
         local preview_h = lh + fh * 2 + 64 + sp * 3 + 24
+        if state.compact then preview_h = preview_h + lh + spy end -- details on their own line
         local _, ch = ImGui.GetContentRegionAvail(ctx)
         draw_table(ch - preview_h - sp)
         draw_preview_panel(preview_h)
