@@ -1,8 +1,8 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.0
+-- @version 0.1.1
 -- @changelog
---   First release.
+--   Fix "Missing EndChild()" error when adding a folder: the folder picker now opens between frames.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.0'
+local VERSION = '0.1.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -833,7 +833,8 @@ local function add_root(path)
   toast('Added ' .. root.name)
 end
 
-local function browse_for_folder()
+-- Opens a blocking OS dialog, so it must run outside the ImGui frame (see loop).
+local function run_folder_dialog()
   if r.JS_Dialog_BrowseForFolder then
     local start = state.loc and state.loc.path or ''
     local rv, folder = r.JS_Dialog_BrowseForFolder('Add a sample folder', start)
@@ -843,6 +844,10 @@ local function browse_for_folder()
     if ok then add_root(folder) end
   end
 end
+
+-- Buttons only ask for the dialog; loop() opens it before the next frame starts.
+-- Opening it mid-frame leaves ImGui windows open while the dialog blocks.
+local function browse_for_folder() state.want_browse = true end
 
 local function remove_root(root)
   for i, rt in ipairs(lib.roots) do
@@ -1965,6 +1970,10 @@ local function process_info(budget)
 end
 
 local function loop()
+  if state.want_browse then
+    state.want_browse = false
+    run_folder_dialog()
+  end
   state.frame = state.frame + 1
   empty_trash()
   wave_step()
