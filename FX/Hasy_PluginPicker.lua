@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.3
+-- @version 0.2.4
 -- @changelog
---   Tiles show a small pill with their group, so plugins without a group are easy to spot (can be turned off in Settings).
+--   Toolbar buttons (including macros that run the picker) now turn off when the window closes.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.3'
+local VERSION = '0.2.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2090,6 +2090,18 @@ local function draw_main()
   ImGui.End(ctx)
 end
 
+-- Toolbar on/off state. Besides the script's own action, refresh every
+-- toolbar so buttons for custom actions (macros) that run it update too.
+local _, _, ACTION_SECTION, ACTION_CMD = r.get_action_context()
+local function set_toggle(on)
+  if r.set_action_options then r.set_action_options(on and 4 or 8) end
+  if ACTION_CMD and ACTION_CMD > 0 then
+    r.SetToggleCommandState(ACTION_SECTION, ACTION_CMD, on and 1 or 0)
+    r.RefreshToolbar2(ACTION_SECTION, ACTION_CMD)
+  end
+  r.RefreshToolbar(0)
+end
+
 local function loop()
   state.frame = state.frame + 1
   loads_this_frame = 0
@@ -2108,16 +2120,21 @@ local function loop()
   ImGui.PopFont(ctx)
 
   if cap then process_capture() end
-  if state.open then r.defer(loop) end
+  if state.open then
+    r.defer(loop)
+  else
+    set_toggle(false) -- right away, so toolbar buttons update as the window closes
+  end
 end
 
 local function on_exit()
   if cap then capture_close_current() end
   save_settings()
-  if r.set_action_options then r.set_action_options(8) end
+  set_toggle(false)
 end
 
 -- Running the action again while it's open closes it (toggle).
-if r.set_action_options then r.set_action_options(1 | 4) end
+if r.set_action_options then r.set_action_options(1) end
+set_toggle(true)
 r.atexit(on_exit)
 r.defer(loop)
