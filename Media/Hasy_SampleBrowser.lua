@@ -1,8 +1,9 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.1
+-- @version 0.1.2
 -- @changelog
---   Fix "Missing EndChild()" error when adding a folder: the folder picker now opens between frames.
+--   If a frame fails, the real error is now shown in the REAPER console and saved to error.log.
+--   Fix the spacing between folder icons and names in the sidebar.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.1'
+local VERSION = '0.1.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1073,7 +1074,7 @@ local function draw_tree_node(root, path, label, is_root)
   end
 
   local icon_w = ImGui.GetTextLineHeight(ctx)
-  local pad = (' '):rep(math.ceil((icon_w + 6) / math.max(1, ImGui.CalcTextSize(ctx, ' '))))
+  local pad = (' '):rep(math.ceil((icon_w + 6) / math.max(1, (ImGui.CalcTextSize(ctx, ' ')))))
   if is_root and root._missing then ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.4)) end
   local open = ImGui.TreeNodeEx(ctx, pad .. label .. '##' .. path, flags)
   if is_root and root._missing then ImGui.PopStyleColor(ctx) end
@@ -1969,7 +1970,7 @@ local function process_info(budget)
   end
 end
 
-local function loop()
+local function frame()
   if state.want_browse then
     state.want_browse = false
     run_folder_dialog()
@@ -1988,6 +1989,25 @@ local function loop()
   ImGui.PopFont(ctx)
 
   process_info(0.006)
+end
+
+-- If a frame fails, ReaImGui only reports the window left open, not the
+-- Lua error behind it. Save the real error so it can be reported.
+local ERROR_LOG = DATA_DIR .. '/error.log'
+
+local function report_error(err)
+  local msg = ('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err))
+  local f = io.open(ERROR_LOG, 'w')
+  if f then f:write(os.date('%Y-%m-%d %H:%M:%S'), '\n', msg) f:close() end
+  r.ShowConsoleMsg(msg .. 'Saved to ' .. ERROR_LOG .. '\n')
+end
+
+local function loop()
+  local ok, err = xpcall(frame, debug.traceback)
+  if not ok then
+    report_error(err)
+    return
+  end
   if state.open then r.defer(loop) end
 end
 
