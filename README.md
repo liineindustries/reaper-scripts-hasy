@@ -1,6 +1,6 @@
 <div align="center">
 
-# Hasy's REAPER Scripts
+# Hasy Miller's REAPER Scripts
 
 ReaScripts for [REAPER](https://www.reaper.fm), by Hasy Miller.
 Install and update them with [ReaPack](https://reapack.com).
