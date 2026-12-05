@@ -25,7 +25,7 @@ Updates arrive with **Extensions → ReaPack → Synchronize packages**.
 
 ## Plugin Picker
 
-`FX/hasy_Plugin Picker.lua`: a Studio One–style visual plugin picker.
+`FX/Hasy_PluginPicker.lua`: a Studio One–style visual plugin picker.
 
 ### Requirements
 
@@ -35,7 +35,7 @@ Updates arrive with **Extensions → ReaPack → Synchronize packages**.
 
 ### Setup
 
-After installing with ReaPack, find **Script: hasy_Plugin Picker.lua** in the Actions list and bind it to a key.
+After installing with ReaPack, find **Script: Hasy_PluginPicker.lua** in the Actions list and bind it to a key.
 Running the action again while the picker is open closes it.
 
 ### Use
