@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.1
+-- @version 0.2.2
 -- @changelog
---   Double-click a tile to insert the plugin. A single click only selects it.
+--   macOS: screenshots capture the plugin window itself, so moving the mouse or other windows can't spoil the shot.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.1'
+local VERSION = '0.2.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -778,6 +778,81 @@ local function view_rect(hwnd)
   return l, t, rr, b
 end
 
+-- macOS: find the plugin window's system window number so it can be captured
+-- on its own, even if the mouse brings another window in front of it.
+local FIND_WINDOW_JS = [[
+ObjC.import('CoreGraphics');
+function run(argv) {
+  var x = +argv[0], y = +argv[1], w = +argv[2], h = +argv[3], title = argv[4] || '';
+  var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+  var best = null, bestd = 1e9;
+  list.forEach(function (win) {
+    var b = win.kCGWindowBounds;
+    if (!b || win.kCGWindowLayer < 0) return;
+    var d = Math.abs(b.X - x) + Math.abs(b.Y - y) + Math.abs(b.Width - w) + Math.abs(b.Height - h);
+    if (title !== '' && win.kCGWindowName === title) d -= 10000;
+    if (d < bestd) { bestd = d; best = win; }
+  });
+  if (!best || bestd > 120) return '';
+  var b = best.kCGWindowBounds;
+  return [best.kCGWindowNumber, b.X, b.Y, b.Width, b.Height].join(' ');
+}
+]]
+local FIND_WINDOW_FILE = DATA_DIR .. '/find_window.js'
+
+local function shell_quote(str) return "'" .. tostring(str):gsub("'", "'\\''") .. "'" end
+
+local function mac_window_id(hwnd)
+  if not file_exists(FIND_WINDOW_FILE) then
+    local f = io.open(FIND_WINDOW_FILE, 'w')
+    if not f then return nil end
+    f:write(FIND_WINDOW_JS)
+    f:close()
+  end
+  local ok, l, t, rr, b = r.JS_Window_GetRect(hwnd)
+  if not ok then return nil end
+  local x1, y1, x2, y2 = native_rect_to_imgui(l, t, rr, b)
+  local title = r.JS_Window_GetTitle and r.JS_Window_GetTitle(hwnd) or ''
+  local cmd = ('/usr/bin/osascript -l JavaScript %s %d %d %d %d %s 2>/dev/null'):format(
+    shell_quote(FIND_WINDOW_FILE), math.floor(x1), math.floor(y1), math.floor(x2 - x1), math.floor(y2 - y1), shell_quote(title))
+  local pipe = io.popen(cmd)
+  if not pipe then return nil end
+  local out = pipe:read('*a') or ''
+  pipe:close()
+  local id, wx, wy, ww, wh = out:match('^(%d+) (%S+) (%S+) (%S+) (%S+)')
+  if not id then return nil end
+  return id, tonumber(wx), tonumber(wy), tonumber(ww), tonumber(wh)
+end
+
+-- Captures the whole window by number, then cuts out the plugin's view
+-- (x1, y1, x2, y2 in screen points).
+local function mac_capture_window(hwnd, path, x1, y1, x2, y2)
+  if not (HAS_LICE and r.JS_LICE_Blit) then return false end
+  local id, wx, wy, ww = mac_window_id(hwnd)
+  if not id or not ww or ww <= 0 then return false end
+  local tmp = path:gsub('%.png$', '') .. '.window.png'
+  os.remove(tmp)
+  os.execute(('/usr/sbin/screencapture -x -o -t png -l%s %s'):format(id, shell_quote(tmp)))
+  local bmp = file_exists(tmp) and r.JS_LICE_LoadPNG(tmp)
+  os.remove(tmp)
+  if not bmp then return false end
+  local iw, ih = r.JS_LICE_GetWidth(bmp), r.JS_LICE_GetHeight(bmp)
+  local scale = iw / ww -- 2 on Retina screens
+  local ox = math.max(0, math.floor((x1 - wx) * scale + 0.5))
+  local oy = math.max(0, math.floor((y1 - wy) * scale + 0.5))
+  local cw = math.min(iw - ox, math.floor((x2 - x1) * scale + 0.5))
+  local ch = math.min(ih - oy, math.floor((y2 - y1) * scale + 0.5))
+  local ok = false
+  if cw >= 10 and ch >= 10 then
+    local out = r.JS_LICE_CreateBitmap(true, cw, ch)
+    r.JS_LICE_Blit(out, 0, 0, bmp, ox, oy, cw, ch, 1, 'COPY')
+    ok = r.JS_LICE_WritePNG(path, out, false) and file_exists(path)
+    r.JS_LICE_DestroyBitmap(out)
+  end
+  r.JS_LICE_DestroyBitmap(bmp)
+  return ok
+end
+
 local function capture_window(hwnd, path)
   local view = find_plugin_view(hwnd)
   local crop = math.floor(settings.capture_crop_top)
@@ -788,7 +863,10 @@ local function capture_window(hwnd, path)
     local x, y = math.floor(x1), math.floor(y1 + crop)
     local w, h = math.floor(x2 - x1), math.floor(y2 - y1 - crop)
     if w < 10 or h < 10 then return false end
-    os.execute(('/usr/sbin/screencapture -x -t png -R%d,%d,%d,%d "%s"'):format(x, y, w, h, path))
+    -- capture the plugin window itself; only if that fails, the screen area it's in
+    if not mac_capture_window(hwnd, path, x1, y1 + crop, x2, y2) then
+      os.execute(('/usr/sbin/screencapture -x -t png -R%d,%d,%d,%d "%s"'):format(x, y, w, h, path))
+    end
     if not file_exists(path) then return false end
     if settings.capture_max_px > 0 then
       os.execute(('/usr/bin/sips -Z %d "%s" >/dev/null 2>&1'):format(math.floor(settings.capture_max_px), path))
