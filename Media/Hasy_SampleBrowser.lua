@@ -1,9 +1,9 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.2
+-- @version 0.1.3
 -- @changelog
---   If a frame fails, the real error is now shown in the REAPER console and saved to error.log.
---   Fix the spacing between folder icons and names in the sidebar.
+--   Fix sidebar folders showing a number instead of their name.
+--   Folders in the sidebar now open with the arrow and show as selected again.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.2'
+local VERSION = '0.1.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1076,7 +1076,7 @@ local function draw_tree_node(root, path, label, is_root)
   local icon_w = ImGui.GetTextLineHeight(ctx)
   local pad = (' '):rep(math.ceil((icon_w + 6) / math.max(1, (ImGui.CalcTextSize(ctx, ' ')))))
   if is_root and root._missing then ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.4)) end
-  local open = ImGui.TreeNodeEx(ctx, pad .. label .. '##' .. path, flags)
+  local open = ImGui.TreeNodeEx(ctx, path, pad .. label, flags)
   if is_root and root._missing then ImGui.PopStyleColor(ctx) end
 
   local x1, y1 = ImGui.GetItemRectMin(ctx)
