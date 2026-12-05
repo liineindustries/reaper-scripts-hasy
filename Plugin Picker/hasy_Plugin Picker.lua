@@ -1010,6 +1010,14 @@ local function any_popup_open()
   return ImGui.IsPopupOpen(ctx, '', ImGui.PopupFlags_AnyPopupId | ImGui.PopupFlags_AnyPopupLevel)
 end
 
+-- True when the last InputText was just left by pressing Enter. Used instead of
+-- InputTextFlags_EnterReturnsTrue, which only hands back the typed text on Enter
+-- (so clicking a button next to the field would read an empty string).
+local function enter_pressed_on_last_item()
+  return ImGui.IsItemDeactivated(ctx)
+    and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
+end
+
 local function draw_header()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local add_w = button_width('Add Plugin')
@@ -1289,9 +1297,9 @@ local function draw_rename_modal()
     ImGui.TextDisabled(ctx, p.name)
     if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
     ImGui.SetNextItemWidth(ctx, 380)
-    local enter
-    enter, state.rename_text = ImGui.InputText(ctx, '##rename', state.rename_text,
-      ImGui.InputTextFlags_EnterReturnsTrue | ImGui.InputTextFlags_AutoSelectAll)
+    local _
+    _, state.rename_text = ImGui.InputText(ctx, '##rename', state.rename_text, ImGui.InputTextFlags_AutoSelectAll)
+    local enter = enter_pressed_on_last_item()
     if ImGui.Button(ctx, 'OK') or enter then
       p.label = trim(state.rename_text)
       prepare_plugin(p)
@@ -1311,6 +1319,8 @@ local function draw_groups_modal()
     state.open_groups = false
     state.group_edit = {}
     state.new_group = ''
+    state.group_msg = nil
+    state.focus_new_group = true
     ImGui.OpenPopup(ctx, 'Edit groups')
   end
   if ImGui.BeginPopupModal(ctx, 'Edit groups', true, ImGui.WindowFlags_AlwaysAutoResize) then
@@ -1355,18 +1365,26 @@ local function draw_groups_modal()
 
     ImGui.Separator(ctx)
     ImGui.SetNextItemWidth(ctx, 240)
-    local enter
-    enter, state.new_group = ImGui.InputTextWithHint(ctx, '##newgroup', 'New group name', state.new_group,
-      ImGui.InputTextFlags_EnterReturnsTrue)
+    if state.focus_new_group then ImGui.SetKeyboardFocusHere(ctx); state.focus_new_group = false end
+    local _
+    _, state.new_group = ImGui.InputTextWithHint(ctx, '##newgroup', 'New group name', state.new_group)
+    local enter = enter_pressed_on_last_item()
     ImGui.SameLine(ctx)
     if ImGui.Button(ctx, 'Add group') or enter then
       local name = trim(state.new_group)
-      if name ~= '' and not group_exists(name) then
+      if name == '' then
+        state.group_msg = 'Type a name for the new group first.'
+      elseif group_exists(name) then
+        state.group_msg = '"' .. name .. '" already exists.'
+      else
         lib.groups[#lib.groups + 1] = name
         save_lib()
+        state.group_msg = nil
+        state.focus_new_group = true -- ready for the next one
       end
       state.new_group = ''
     end
+    if state.group_msg then ImGui.TextColored(ctx, 0xFF8A70FF, state.group_msg) end
     ImGui.Separator(ctx)
     if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
     ImGui.EndPopup(ctx)
