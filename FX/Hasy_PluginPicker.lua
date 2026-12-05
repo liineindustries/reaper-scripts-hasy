@@ -1063,7 +1063,7 @@ local function draw_header()
   local close_w = ImGui.GetFrameHeight(ctx)
   local avail = ImGui.GetContentRegionAvail(ctx)
 
-  -- keep keyboard focus in the search box, like Studio One
+  -- keep keyboard focus in the search box
   local want_focus = state.frame <= 2 or (
     not ImGui.IsAnyItemActive(ctx) and not ImGui.IsMouseDown(ctx, 0) and not any_popup_open()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
