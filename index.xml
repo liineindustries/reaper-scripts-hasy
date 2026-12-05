@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="a11269cb61f77840e21ad130d0f54574507a95cd">
+<index version="1" name="hasy Scripts" commit="accd19a650aafdd121dd97102fd35797ad47626b">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -29,6 +29,11 @@
         <changelog><![CDATA[Clicking a plugin in Add Plugin now adds it and closes the list (Shift/Cmd+click adds several).
 Screenshots wait for the plugin window to finish loading and retry blank captures.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/fa628affe48752132c6b86af686b8953f54ec7db/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.1.4" author="Hasy Miller" time="2026-12-05T10:56:33Z">
+        <changelog><![CDATA[Add Plugin: a single click only selects. Double-click or press Add to add a plugin.
+Plugins already in the picker are marked "added" and can be removed with the Remove button.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/accd19a650aafdd121dd97102fd35797ad47626b/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
