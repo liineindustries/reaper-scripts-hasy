@@ -34,6 +34,7 @@ To get updates later, run **Extensions → ReaPack → Synchronize packages**.
 | :-: | --- | --- | --- |
 | 🎛️ | [**Plugin Picker**](#plugin-picker) | FX | A fast, visual plugin browser with screenshots, groups and drag & drop |
 | 🎧 | [**Sample Browser**](#sample-browser) | Media | A tidy sample library with a folder tree, search, waveform preview and drag & drop |
+| 🗂️ | [**Project Dashboard**](#project-dashboard) | Project | A start screen with your recent projects, pins, templates and a quick new-project form |
 
 ---
 
@@ -175,6 +176,65 @@ Your sample folders, organized. Add the folders where you keep your samples once
 ├── library.lua      your folders, favorites and recently used samples
 └── settings.lua     your settings
 ```
+
+---
+
+<a id="project-dashboard"></a>
+
+## 🗂️ Project Dashboard
+
+A start screen for REAPER. Your recent projects with cover art and the facts that matter (tracks, tempo, time signature), the one you were last working on a click away, and new projects started from your templates with a name, tempo and folder.
+
+### ✨ Features
+
+| | |
+| --- | --- |
+| ⏯️ **Pick up where you left off** | The project you had open last sits at the top, with a **Continue** button. |
+| 🕘 **Recent projects** | Read straight from REAPER's recent list. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. |
+| 📌 **Pinned** | Pin the projects you're working on so they never drop off the recent list. |
+| 🖼️ **Cover art** | Put a `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder, or pick any image. Without one, each project gets its own generated cover. |
+| 🔎 **Details** | Tracks (with their colors and folders), tempo, time signature, sample rate, length, item count, project notes and file size. |
+| 🧩 **Templates** | Browse your project templates and start a new project from one. |
+| ➕ **New project** | Name, starting template, tempo, time signature and folder. It's saved right away as `Folder/Name/Name.rpp`. |
+| 🗂️ **Tabs aware** | Shows which projects are already open and switches to that tab instead of opening a copy. Opens in the current tab or a new one. |
+| 🪟 **Dockable** | Works floating or docked. Narrow windows get a stacked layout. |
+
+### 🚀 Getting started
+
+1. Install **Hasy_ProjectDashboard** with ReaPack (see [Install](#install)).
+2. In **Actions**, find **Script: Hasy_ProjectDashboard.lua** and give it a shortcut or toolbar button.
+   Running it again closes it.
+3. To see it every time REAPER starts, add the action to your startup actions (SWS: **Extensions → Startup actions**).
+
+### 🖱️ Mouse & ⌨️ keyboard
+
+| Action | Result |
+| --- | --- |
+| **Double-click** / `Enter` | Open the project (or start a new project from the template) |
+| **Right-click** a project | Open in new tab, pin, show in Finder/Explorer, copy path, set cover image, remove from list |
+| `↑` `↓` | Select the previous / next project |
+| `Tab` / `Shift+Tab` | Next / previous view (Recent, Pinned, Templates) |
+| `Cmd/Ctrl+F` | Search |
+| `Cmd/Ctrl+N` | New project |
+| `Cmd/Ctrl+O` | Open a project file |
+| `Esc` | Clear the search, or leave the new-project page |
+
+### 📋 Requirements
+
+- **REAPER 7**
+- **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
+- **js_ReaScriptAPI** (optional): native folder picker for new projects
+
+### 💾 Your data
+
+```
+<REAPER resource path>/Data/hasy_ProjectDashboard/
+├── library.lua      pins, chosen covers and projects removed from the list
+├── settings.lua     your settings
+└── cache.lua        facts read from your project files, so the list fills in instantly
+```
+
+Removing a project from the list doesn't touch the file. It comes back on its own once you save it again.
 
 ---
 

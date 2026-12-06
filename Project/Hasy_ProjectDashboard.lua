@@ -1,0 +1,2145 @@
+-- @description Project Dashboard - recent projects, pins, templates and new projects in one place
+-- @author Hasy Miller
+-- @version 0.1.0
+-- @changelog
+--   First release.
+-- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
+-- @about
+--   A start screen for REAPER.
+--   See your recent projects with cover art, tempo, meter and track count,
+--   pin the ones you're working on, continue the last one with a click,
+--   and start new projects from your templates with a name, tempo and folder.
+--
+--   Requires ReaImGui 0.10+. js_ReaScriptAPI (optional) adds a native folder picker.
+
+local r = reaper
+local SCRIPT_NAME = 'Project Dashboard'
+local VERSION = '0.1.0'
+
+if not r.ImGui_GetBuiltinPath then
+  r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
+  return
+end
+package.path = r.ImGui_GetBuiltinPath() .. '/?.lua'
+local ImGui = require 'imgui' '0.10'
+
+local OS = r.GetOS()
+local IS_MAC = OS:find('OSX') ~= nil or OS:find('macOS') ~= nil
+local IS_WIN = OS:find('Win') ~= nil
+local SEP = IS_WIN and '\\' or '/'
+local FILE_MANAGER = IS_MAC and 'Finder' or (IS_WIN and 'Explorer' or 'file manager')
+
+local CMD_NEW_PROJECT = 40023
+local CMD_NEW_TAB = 40859
+
+------------------------------------------------------------------------
+-- Paths & persistence
+------------------------------------------------------------------------
+local DATA_DIR = r.GetResourcePath() .. '/Data/hasy_ProjectDashboard'
+local LIB_FILE = DATA_DIR .. '/library.lua'
+local SETTINGS_FILE = DATA_DIR .. '/settings.lua'
+local CACHE_FILE = DATA_DIR .. '/cache.lua'
+r.RecursiveCreateDirectory(DATA_DIR, 0)
+
+-- Serializes plain Lua tables. Keys starting with "_" are runtime-only and skipped.
+local function serialize(v, indent)
+  indent = indent or ''
+  local t = type(v)
+  if t == 'string' then return string.format('%q', v) end
+  if t == 'number' then
+    if math.type(v) == 'integer' then return tostring(v) end
+    return string.format('%.17g', v)
+  end
+  if t == 'boolean' then return tostring(v) end
+  if t ~= 'table' then return 'nil' end
+  local ni = indent .. '  '
+  local out = { '{\n' }
+  local n = #v
+  for i = 1, n do out[#out + 1] = ni .. serialize(v[i], ni) .. ',\n' end
+  local keys = {}
+  for k in pairs(v) do
+    local is_array_key = math.type(k) == 'integer' and k >= 1 and k <= n
+    if not is_array_key and not (type(k) == 'string' and k:sub(1, 1) == '_') then keys[#keys + 1] = k end
+  end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  for _, k in ipairs(keys) do
+    out[#out + 1] = ni .. '[' .. serialize(k) .. '] = ' .. serialize(v[k], ni) .. ',\n'
+  end
+  out[#out + 1] = indent .. '}'
+  return table.concat(out)
+end
+
+local function read_table(path)
+  local f = io.open(path, 'r'); if not f then return nil end
+  local src = f:read('a'); f:close()
+  local fn = load('return ' .. src, '@' .. path, 't', {})
+  if not fn then return nil end
+  local ok, res = pcall(fn)
+  if ok and type(res) == 'table' then return res end
+end
+
+local function write_table(path, tbl)
+  local tmp = path .. '.tmp'
+  local f = io.open(tmp, 'w'); if not f then return false end
+  f:write(serialize(tbl), '\n'); f:close()
+  os.remove(path)
+  return os.rename(tmp, path)
+end
+
+------------------------------------------------------------------------
+-- Settings & library
+------------------------------------------------------------------------
+local DEFAULT_COLORS = {
+  col_accent = 0x2EC4A6FF,
+  col_bg     = 0x1B1C1FFF,
+  col_panel  = 0x232428FF,
+  col_frame  = 0x2E2F34FF,
+  col_text   = 0xE6E6E6FF,
+}
+
+local DEFAULT_SETTINGS = {
+  font_size = 14,
+  close_after_open = true,
+  new_tab = false,         -- open projects in a new project tab
+  sort = 'recent',         -- 'recent' | 'saved' | 'name'
+  view = 'recent',         -- 'recent' | 'pinned' | 'templates'
+  inspector_w = 270,
+  project_folder = nil,    -- where new projects go (nil: REAPER's default project path)
+}
+for k, v in pairs(DEFAULT_COLORS) do DEFAULT_SETTINGS[k] = v end
+
+local settings = read_table(SETTINGS_FILE) or {}
+for k, v in pairs(DEFAULT_SETTINGS) do
+  if settings[k] == nil then settings[k] = v end
+end
+local function save_settings() write_table(SETTINGS_FILE, settings) end
+
+local lib = read_table(LIB_FILE) or {}
+lib.pins = lib.pins or {}     -- paths, in the order you pinned them
+lib.hidden = lib.hidden or {} -- [path] = save time when removed from the list (comes back once saved again)
+lib.covers = lib.covers or {} -- [path] = image path, or false for the generated cover
+local function save_lib() write_table(LIB_FILE, lib) end
+
+-- Facts read from each .rpp file, so the list fills in instantly next time.
+local cache = read_table(CACHE_FILE) or {}
+local cache_dirty = false
+
+------------------------------------------------------------------------
+-- Small helpers
+------------------------------------------------------------------------
+local function trim(s) return (s:gsub('^%s+', ''):gsub('%s+$', '')) end
+local function basename(p) return p:match('([^/\\]+)$') or p end
+local function dirname(p) return p:match('^(.*)[/\\][^/\\]+$') or p end
+local function stem(p) return (basename(p):gsub('%.[^%.]+$', '')) end
+
+-- Key for comparing paths (Windows paths aren't case-sensitive).
+local function pkey(p)
+  if not p or p == '' then return '' end
+  p = p:gsub('[/\\]', SEP)
+  if IS_WIN then p = p:lower() end
+  return p
+end
+
+local function file_exists(p)
+  local f = p and io.open(p, 'rb')
+  if f then f:close() return true end
+  return false
+end
+
+local function dir_exists(p)
+  if not p or p == '' then return false end
+  return r.EnumerateFiles(p, 0) ~= nil or r.EnumerateSubdirectories(p, 0) ~= nil
+end
+
+local function reveal_in_file_manager(path, is_file)
+  if is_file and r.CF_LocateInExplorer then r.CF_LocateInExplorer(path) return end
+  local dir = is_file and dirname(path) or path
+  if is_file and IS_MAC then os.execute('open -R "' .. path .. '"') return end
+  if is_file and IS_WIN then os.execute('explorer /select,"' .. path .. '"') return end
+  if r.CF_ShellExecute then r.CF_ShellExecute(dir)
+  elseif IS_MAC then os.execute('open "' .. dir .. '"')
+  elseif IS_WIN then os.execute('explorer "' .. dir .. '"')
+  else os.execute('xdg-open "' .. dir .. '" &') end
+end
+
+local function hash(s)
+  local h = 2166136261
+  for i = 1, #s do h = ((h ~ s:byte(i)) * 16777619) & 0xFFFFFFFF end
+  return h
+end
+
+local function fmt_age(ts)
+  if not ts then return '' end
+  local t, n = os.date('*t', ts), os.date('*t')
+  local function noon(x) return os.time({ year = x.year, month = x.month, day = x.day, hour = 12 }) end
+  local days = math.floor((noon(n) - noon(t)) / 86400 + 0.5)
+  if days <= 0 then return 'Today' end
+  if days == 1 then return 'Yesterday' end
+  if days < 7 then return os.date('%A', ts) end
+  if t.year == n.year then return (os.date('%b %d', ts):gsub(' 0', ' ')) end
+  return (os.date('%b %d, %Y', ts):gsub(' 0', ' '))
+end
+
+local function fmt_date(ts)
+  if not ts then return '-' end
+  return (os.date('%b %d, %Y  %H:%M', ts):gsub(' 0(%d),', ' %1,'))
+end
+
+local function fmt_len(sec)
+  if not sec or sec <= 0 then return '-' end
+  sec = math.floor(sec + 0.5)
+  local h, m, s = sec // 3600, (sec // 60) % 60, sec % 60
+  if h > 0 then return ('%d:%02d:%02d'):format(h, m, s) end
+  return ('%d:%02d'):format(m, s)
+end
+
+local function fmt_size(b)
+  if not b then return '-' end
+  if b < 1024 * 1024 then return ('%.0f KB'):format(b / 1024) end
+  return ('%.1f MB'):format(b / 1024 / 1024)
+end
+
+local function fmt_bpm(bpm)
+  if not bpm then return nil end
+  if math.abs(bpm - math.floor(bpm + 0.5)) < 0.005 then return ('%d BPM'):format(math.floor(bpm + 0.5)) end
+  return (('%.2f BPM'):format(bpm):gsub('0 BPM$', ' BPM'))
+end
+
+local function plural(n, word) return n .. ' ' .. word .. (n == 1 and '' or 's') end
+
+------------------------------------------------------------------------
+-- Reading .rpp files
+------------------------------------------------------------------------
+-- Track names can be "quoted", 'quoted', `quoted` or a bare word.
+local function rpp_string(s)
+  local q = s:sub(1, 1)
+  if q == '"' or q == "'" or q == '`' then return s:match('^' .. q .. '(.-)' .. q) or s:sub(2) end
+  return s:match('^(%S+)') or s
+end
+
+local function native_color(n)
+  if not n or n & 0x1000000 == 0 then return nil end
+  local cr, cg, cb = r.ColorFromNative(n & 0xFFFFFF)
+  return (cr << 24) | (cg << 16) | (cb << 8) | 0xFF
+end
+
+local MAX_TRACK_LIST = 64
+
+-- Runs inside a coroutine and yields every few thousand lines, so big projects don't stall REAPER.
+-- Returns the facts table, or 'missing' when the file can't be opened.
+local function parse_rpp(path)
+  local f = io.open(path, 'rb')
+  if not f then return 'missing' end
+  local size = f:seek('end'); f:seek('set', 0)
+  local first = f:read('l') or ''
+  local sig = size .. '|' .. first
+  local old = cache[path]
+  if old and old.sig == sig then f:close() return old end
+  if not first:find('^%s*<REAPER_PROJECT') then f:close() return { sig = sig, size = size, bad = true } end
+
+  local t = { sig = sig, size = size, tracks = 0, items = 0, length = 0, track_list = {} }
+  t.saved = tonumber(first:match('^%s*<REAPER_PROJECT%s+%S+%s+%b""%s+(%d+)')
+    or first:match('^%s*<REAPER_PROJECT%s+%S+%s+%S+%s+(%d+)'))
+  if t.saved and t.saved < 100000000 then t.saved = nil end -- not a timestamp
+
+  local notes, in_notes = {}, false
+  local track, depth = nil, 0
+  local in_item, item_pos = false, nil
+  local n = 0
+  for line in f:lines() do
+    n = n + 1
+    if n % 3000 == 0 then coroutine.yield() end
+    local ind = #line:match('^ *')
+    if ind == 2 then
+      local c = line:sub(3, 3)
+      in_notes = false
+      if c == '<' then
+        track, in_item = nil, false
+        if line:find('^  <TRACK') then
+          t.tracks = t.tracks + 1
+          if #t.track_list < MAX_TRACK_LIST then
+            track = { depth = depth }
+            t.track_list[#t.track_list + 1] = track
+          else
+            track = { depth = depth } -- still follow folder depth
+          end
+        elseif line:find('^  <NOTES') then
+          in_notes = true
+        end
+      elseif c ~= '>' then
+        local key, rest = line:match('^  (%u+)%s+(.*)$')
+        if key == 'TEMPO' then
+          local bpm, num, den = rest:match('^(%S+)%s+(%d+)%s+(%d+)')
+          t.bpm, t.num, t.den = tonumber(bpm), tonumber(num), tonumber(den)
+        elseif key == 'SAMPLERATE' then
+          t.srate = tonumber(rest:match('^(%d+)'))
+        end
+      end
+    elseif in_notes and ind == 4 and line:sub(5, 5) == '|' then
+      if #notes < 8 then notes[#notes + 1] = line:sub(6) end
+    elseif track and ind == 4 then
+      local c = line:sub(5, 5)
+      if c == '<' then
+        if line:find('^    <ITEM') then
+          t.items = t.items + 1
+          in_item, item_pos = true, nil
+        else
+          in_item = false
+        end
+      elseif c ~= '>' then
+        local key, rest = line:match('^    (%u+)%s+(.*)$')
+        if key == 'NAME' and track.name == nil then
+          track.name = rpp_string(rest)
+        elseif key == 'PEAKCOL' then
+          track.col = native_color(tonumber(rest:match('^(%-?%d+)')))
+        elseif key == 'ISBUS' then
+          local a, b = rest:match('^(%-?%d+)%s+(%-?%d+)')
+          a, b = tonumber(a), tonumber(b)
+          if a and a ~= 0 and b then depth = math.max(0, depth + b) end
+        end
+      end
+    elseif in_item and ind == 6 then
+      local key, v = line:match('^      (%u+) (%S+)')
+      if key == 'POSITION' then item_pos = tonumber(v)
+      elseif key == 'LENGTH' and item_pos then
+        local len = tonumber(v)
+        if len then t.length = math.max(t.length, item_pos + len) end
+      end
+    end
+  end
+  f:close()
+
+  -- Notes: first non-empty lines.
+  local kept = {}
+  for _, l in ipairs(notes) do
+    l = trim(l)
+    if l ~= '' then kept[#kept + 1] = l end
+  end
+  if #kept > 0 then t.notes = table.concat(kept, '\n') end
+  return t
+end
+
+local IMAGE_EXT = { png = true, jpg = true, jpeg = true }
+local COVER_NAMES = { cover = 1, artwork = 2, art = 3, folder = 4, front = 5 }
+
+-- Looks for cover.png / artwork.jpg / folder.jpg... in the project folder.
+local function find_folder_cover(dir)
+  local best, best_rank = nil, 99
+  local i = 0
+  while true do
+    local fn = r.EnumerateFiles(dir, i)
+    if not fn then break end
+    local base, ext = fn:lower():match('^(.-)%.(%w+)$')
+    if base and IMAGE_EXT[ext] then
+      local rank = COVER_NAMES[base]
+      if rank and rank < best_rank then best, best_rank = dir .. SEP .. fn, rank end
+    end
+    i = i + 1
+    if i > 400 then break end
+  end
+  return best
+end
+
+------------------------------------------------------------------------
+-- Projects, recent list & templates
+------------------------------------------------------------------------
+local info = {}          -- [path] = facts from the .rpp
+local missing = {}       -- [path] = true when the file is gone
+local folder_cover = {}  -- [path] = image path | false
+local checked = {}       -- [path] = time we last read the file
+local entries = {}       -- [path] = { path, name, dir, template }
+
+for path, t in pairs(cache) do info[path] = t end
+
+local function entry_for(path, is_template)
+  local e = entries[path]
+  if not e then
+    e = { path = path, name = stem(path), dir = dirname(path), template = is_template or nil }
+    e.folder = basename(e.dir)
+    entries[path] = e
+  end
+  return e
+end
+
+local work = { queue = {}, queued = {} }
+
+local function want_info(path, force)
+  if work.queued[path] then return end
+  if not force and checked[path] and r.time_precise() - checked[path] < 20 then return end
+  work.queued[path] = true
+  work.queue[#work.queue + 1] = path
+end
+
+local function step_work(budget)
+  local t0 = r.time_precise()
+  while r.time_precise() - t0 < budget do
+    if not work.co then
+      local path = table.remove(work.queue, 1)
+      if not path then return end
+      work.cur = path
+      work.co = coroutine.create(parse_rpp)
+      work.first = true
+    end
+    local ok, res
+    if work.first then
+      work.first = false
+      ok, res = coroutine.resume(work.co, work.cur)
+    else
+      ok, res = coroutine.resume(work.co)
+    end
+    if not ok or coroutine.status(work.co) == 'dead' then
+      local path = work.cur
+      if not ok then
+        info[path] = { bad = true }
+      elseif res == 'missing' then
+        missing[path] = true
+      else
+        missing[path] = nil
+        if info[path] ~= res then
+          info[path] = res
+          if not res.bad then cache[path] = res; cache_dirty = true end
+        end
+      end
+      if not missing[path] then folder_cover[path] = find_folder_cover(dirname(path)) or false end
+      checked[path] = r.time_precise()
+      work.queued[path] = nil
+      work.co, work.cur = nil, nil
+    end
+  end
+end
+
+-- REAPER keeps its recent projects in reaper.ini under [Recent], newest first.
+local function read_recent()
+  local list = {}
+  local f = io.open(r.get_ini_file(), 'r')
+  if not f then return list end
+  local in_sec = false
+  for line in f:lines() do
+    if line:sub(1, 1) == '[' then
+      if in_sec then break end
+      in_sec = line:lower():find('^%[recent%]') ~= nil
+    elseif in_sec then
+      local k, v = line:match('^[Rr]ecent(%d+)=(.+)$')
+      if k then list[#list + 1] = { n = tonumber(k), path = trim(v) } end
+    end
+  end
+  f:close()
+  table.sort(list, function(a, b) return a.n < b.n end)
+  local paths, seen = {}, {}
+  for _, it in ipairs(list) do
+    local k = pkey(it.path)
+    if it.path ~= '' and not seen[k] then
+      seen[k] = true
+      paths[#paths + 1] = it.path
+    end
+  end
+  return paths
+end
+
+local function scan_templates()
+  local root = r.GetResourcePath() .. SEP .. 'ProjectTemplates'
+  local out = {}
+  local function walk(dir, rel, level)
+    local i = 0
+    while true do
+      local fn = r.EnumerateFiles(dir, i)
+      if not fn then break end
+      if fn:lower():match('%.rpp$') then
+        local e = entry_for(dir .. SEP .. fn, true)
+        e.sub = rel
+        out[#out + 1] = e
+      end
+      i = i + 1
+    end
+    if level >= 4 then return end
+    i = 0
+    while true do
+      local d = r.EnumerateSubdirectories(dir, i)
+      if not d then break end
+      if d:sub(1, 1) ~= '.' and d:lower() ~= 'backups' then
+        walk(dir .. SEP .. d, rel and (rel .. ' / ' .. d) or d, level + 1)
+      end
+      i = i + 1
+    end
+  end
+  walk(root, nil, 0)
+  table.sort(out, function(a, b) return a.name:lower() < b.name:lower() end)
+  return out, root
+end
+
+local function default_project_folder()
+  if settings.project_folder and settings.project_folder ~= '' then return settings.project_folder end
+  if r.get_config_var_string then
+    local ok, p = r.get_config_var_string('defsavepath')
+    if ok and p and p ~= '' then return p end
+  end
+  local home = os.getenv('HOME') or os.getenv('USERPROFILE') or ''
+  return home .. SEP .. 'Documents' .. SEP .. 'REAPER Media'
+end
+
+------------------------------------------------------------------------
+-- ImGui context & state
+------------------------------------------------------------------------
+local ctx = ImGui.CreateContext(SCRIPT_NAME)
+do -- we handle arrow keys ourselves
+  local flags = ImGui.GetConfigVar(ctx, ImGui.ConfigVar_Flags)
+  ImGui.SetConfigVar(ctx, ImGui.ConfigVar_Flags, flags & ~ImGui.ConfigFlags_NavEnableKeyboard)
+end
+
+local font_bold
+do
+  local ok, f = pcall(ImGui.CreateFont, 'sans-serif', ImGui.FontFlags_Bold)
+  if ok and f then font_bold = f; ImGui.Attach(ctx, font_bold) end
+end
+
+local state = {
+  open = true,
+  page = 'browse',     -- 'browse' | 'new'
+  query = '',
+  recent = {},         -- paths from reaper.ini
+  recent_sig = '',
+  recent_t = -1e9,
+  templates = nil,
+  templates_t = -1e9,
+  template_root = nil,
+  list = {},
+  sel = {},            -- [view] = path
+  scroll_to_sel = false,
+  open_projects = {},  -- [pkey] = ReaProject
+  active_key = '',
+  toast = nil, toast_t = 0,
+  focus_search = false,
+  search_active = false,
+  compact = false,
+  new = nil,           -- new-project form
+}
+
+local COMPACT_W = 640   -- below this: no sidebar, details under the list
+local images = {}       -- [path] = ImGui image | false
+local image_loads = 0   -- images created this frame
+
+-- Runs `fn` at the start of the next frame, outside ImGui drawing
+-- (opening projects and native dialogs block while they're up).
+local function later(fn, ...)
+  state.pending = { fn = fn, args = table.pack(...) }
+end
+
+local function toast(msg)
+  state.toast = msg
+  state.toast_t = r.time_precise()
+end
+
+local function get_image(path)
+  local v = images[path]
+  if v == nil then
+    if image_loads >= 2 then return nil end -- spread loading over frames
+    image_loads = image_loads + 1
+    local ok, img = false, nil
+    if file_exists(path) then ok, img = pcall(ImGui.CreateImage, path) end
+    if ok and img then ImGui.Attach(ctx, img); v = img else v = false end
+    images[path] = v
+  end
+  return v or nil
+end
+
+local function cover_image(e)
+  local c = lib.covers[e.path]
+  if c == false then return nil end
+  if type(c) == 'string' then return get_image(c) end
+  local fc = folder_cover[e.path]
+  if fc then return get_image(fc) end
+end
+
+------------------------------------------------------------------------
+-- Colors & theme
+------------------------------------------------------------------------
+local function unpack_col(c) return (c >> 24) & 0xFF, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF end
+local function pack_col(cr, cg, cb, ca) return ((cr & 0xFF) << 24) | ((cg & 0xFF) << 16) | ((cb & 0xFF) << 8) | (ca & 0xFF) end
+
+local function with_alpha(c, a)
+  local cr, cg, cb = unpack_col(c)
+  return pack_col(cr, cg, cb, math.floor(a * 255 + 0.5))
+end
+
+local function lighten(c, amt)
+  local cr, cg, cb, ca = unpack_col(c)
+  local function f(v) return math.min(255, math.floor(v + (255 - v) * amt)) end
+  return pack_col(f(cr), f(cg), f(cb), ca)
+end
+
+local function darken(c, amt)
+  local cr, cg, cb, ca = unpack_col(c)
+  local function f(v) return math.floor(v * (1 - amt)) end
+  return pack_col(f(cr), f(cg), f(cb), ca)
+end
+
+local function dim_text(a) return with_alpha(settings.col_text, a or 0.45) end
+
+local function hsv(h, s, v, a)
+  local cr, cg, cb = ImGui.ColorConvertHSVtoRGB(h % 1, s, v)
+  return ImGui.ColorConvertDouble4ToU32(cr, cg, cb, a or 1)
+end
+
+local function push_theme()
+  local s = settings
+  local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
+  local colors = {
+    { ImGui.Col_WindowBg, bg },
+    { ImGui.Col_PopupBg, lighten(bg, 0.05) },
+    { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_Text, tx },
+    { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
+    { ImGui.Col_FrameBg, fr },
+    { ImGui.Col_FrameBgHovered, lighten(fr, 0.06) },
+    { ImGui.Col_FrameBgActive, lighten(fr, 0.10) },
+    { ImGui.Col_Button, fr },
+    { ImGui.Col_ButtonHovered, lighten(fr, 0.08) },
+    { ImGui.Col_ButtonActive, with_alpha(a, 0.45) },
+    { ImGui.Col_Header, with_alpha(a, 0.18) },
+    { ImGui.Col_HeaderHovered, with_alpha(tx, 0.05) },
+    { ImGui.Col_HeaderActive, with_alpha(a, 0.28) },
+    { ImGui.Col_CheckMark, a },
+    { ImGui.Col_SliderGrab, a },
+    { ImGui.Col_SliderGrabActive, lighten(a, 0.2) },
+    { ImGui.Col_Border, with_alpha(tx, 0.08) },
+    { ImGui.Col_Separator, with_alpha(tx, 0.08) },
+    { ImGui.Col_ScrollbarBg, 0 },
+    { ImGui.Col_ScrollbarGrab, with_alpha(tx, 0.14) },
+    { ImGui.Col_ScrollbarGrabHovered, with_alpha(tx, 0.24) },
+    { ImGui.Col_ScrollbarGrabActive, with_alpha(tx, 0.34) },
+    { ImGui.Col_TitleBg, bg },
+    { ImGui.Col_TitleBgActive, lighten(bg, 0.04) },
+    { ImGui.Col_TitleBgCollapsed, bg },
+    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
+    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
+    { ImGui.Col_ResizeGrip, 0 },
+    { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
+    { ImGui.Col_ResizeGripActive, a },
+    { ImGui.Col_Tab, bg },
+    { ImGui.Col_TabHovered, lighten(bg, 0.08) },
+    { ImGui.Col_TabSelected, lighten(bg, 0.05) },
+    { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
+  }
+  for _, c in ipairs(colors) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
+  local vars = {
+    { ImGui.StyleVar_WindowRounding, 10 },
+    { ImGui.StyleVar_ChildRounding, 8 },
+    { ImGui.StyleVar_FrameRounding, 6 },
+    { ImGui.StyleVar_PopupRounding, 8 },
+    { ImGui.StyleVar_GrabRounding, 6 },
+    { ImGui.StyleVar_ScrollbarRounding, 8 },
+    { ImGui.StyleVar_ScrollbarSize, 10 },
+    { ImGui.StyleVar_WindowPadding, 12, 12 },
+    { ImGui.StyleVar_FramePadding, 10, 6 },
+    { ImGui.StyleVar_ItemSpacing, 8, 8 },
+    { ImGui.StyleVar_WindowBorderSize, 0 },
+    { ImGui.StyleVar_PopupBorderSize, 1 },
+  }
+  for _, v in ipairs(vars) do ImGui.PushStyleVar(ctx, v[1], v[2], v[3]) end
+  return #colors, #vars
+end
+
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
+
+-- Text in another size (and optionally bold).
+local function text_sized(text, mult, bold, col)
+  ImGui.PushFont(ctx, bold and font_bold or nil, fs(mult))
+  if col then ImGui.TextColored(ctx, col, text) else ImGui.Text(ctx, text) end
+  ImGui.PopFont(ctx)
+end
+
+local function eyebrow(text)
+  ImGui.PushFont(ctx, font_bold, fs(0.74))
+  ImGui.TextColored(ctx, dim_text(0.5), text:upper())
+  ImGui.PopFont(ctx)
+end
+
+-- Cuts text to fit `w` pixels with an ellipsis.
+local function fit_text(text, w)
+  if ImGui.CalcTextSize(ctx, text) <= w then return text end
+  local lo, hi = 0, #text
+  while lo < hi do
+    local mid = (lo + hi + 1) // 2
+    if ImGui.CalcTextSize(ctx, text:sub(1, mid) .. '…') <= w then lo = mid else hi = mid - 1 end
+  end
+  -- don't cut a UTF-8 character in half
+  while lo > 0 and (text:byte(lo + 1) or 0) & 0xC0 == 0x80 do lo = lo - 1 end
+  return text:sub(1, lo) .. '…'
+end
+
+local function button_width(label)
+  local fpx = ImGui.GetStyleVar(ctx, ImGui.StyleVar_FramePadding)
+  return ImGui.CalcTextSize(ctx, label) + fpx * 2
+end
+
+local function primary_button(label, w, h)
+  local a = settings.col_accent
+  ImGui.PushStyleColor(ctx, ImGui.Col_Button, a)
+  ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, lighten(a, 0.15))
+  ImGui.PushStyleColor(ctx, ImGui.Col_ButtonActive, lighten(a, 0.28))
+  ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0x101214FF)
+  local pressed = ImGui.Button(ctx, label, w or 0, h or 0)
+  ImGui.PopStyleColor(ctx, 4)
+  return pressed
+end
+
+-- A button without a background, for secondary actions.
+local function link_button(label, col)
+  ImGui.PushStyleColor(ctx, ImGui.Col_Button, 0)
+  ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, with_alpha(settings.col_text, 0.06))
+  ImGui.PushStyleColor(ctx, ImGui.Col_ButtonActive, with_alpha(settings.col_text, 0.1))
+  ImGui.PushStyleColor(ctx, ImGui.Col_Text, col or dim_text(0.7))
+  local pressed = ImGui.Button(ctx, label)
+  ImGui.PopStyleColor(ctx, 4)
+  return pressed
+end
+
+local function segmented(id, options, value)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 2, 0)
+  for i, o in ipairs(options) do
+    if i > 1 then ImGui.SameLine(ctx) end
+    local on = value == o[1]
+    if on then
+      ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.24))
+      ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, with_alpha(settings.col_accent, 0.34))
+      ImGui.PushStyleColor(ctx, ImGui.Col_Text, lighten(settings.col_accent, 0.35))
+    end
+    if ImGui.Button(ctx, o[2] .. '##' .. id .. i) then value = o[1] end
+    if on then ImGui.PopStyleColor(ctx, 3) end
+    if o[3] and ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, o[3]) end
+  end
+  ImGui.PopStyleVar(ctx)
+  return value
+end
+
+local function segmented_width(options)
+  local w = 0
+  for _, o in ipairs(options) do w = w + button_width(o[2]) end
+  return w + 2 * (#options - 1)
+end
+
+------------------------------------------------------------------------
+-- Icons (drawn, so they look the same with any font)
+------------------------------------------------------------------------
+local function icon_clock(dl, cx, cy, s, col)
+  local rr = s * 0.42
+  ImGui.DrawList_AddCircle(dl, cx, cy, rr, col, 0, 1.4)
+  ImGui.DrawList_AddLine(dl, cx, cy, cx, cy - rr * 0.6, col, 1.4)
+  ImGui.DrawList_AddLine(dl, cx, cy, cx + rr * 0.5, cy, col, 1.4)
+end
+
+local function icon_pin(dl, cx, cy, s, col, filled)
+  local hw = s * 0.22
+  local top, mid = cy - s * 0.42, cy + s * 0.08
+  if filled then
+    ImGui.DrawList_AddRectFilled(dl, cx - hw, top, cx + hw, mid, col, 2)
+  else
+    ImGui.DrawList_AddRect(dl, cx - hw, top, cx + hw, mid, col, 2, 0, 1.3)
+  end
+  ImGui.DrawList_AddLine(dl, cx - hw * 1.6, mid, cx + hw * 1.6, mid, col, 1.5)
+  ImGui.DrawList_AddLine(dl, cx, mid, cx, cy + s * 0.45, col, 1.4)
+end
+
+local function icon_template(dl, cx, cy, s, col)
+  local h = s * 0.4
+  ImGui.DrawList_AddRect(dl, cx - h, cy - h, cx + h, cy + h, col, 2, 0, 1.3)
+  ImGui.DrawList_AddLine(dl, cx - h, cy - h * 0.3, cx + h, cy - h * 0.3, col, 1.3)
+  ImGui.DrawList_AddLine(dl, cx - h * 0.2, cy - h * 0.3, cx - h * 0.2, cy + h, col, 1.3)
+end
+
+local function icon_gear(dl, cx, cy, s, col)
+  local ro, ri = s * 0.42, s * 0.3
+  for i = 0, 7 do
+    local a = i * math.pi / 4
+    ImGui.DrawList_AddLine(dl, cx + math.cos(a) * ri, cy + math.sin(a) * ri,
+      cx + math.cos(a) * ro, cy + math.sin(a) * ro, col, 2.2)
+  end
+  ImGui.DrawList_AddCircle(dl, cx, cy, ri, col, 0, 1.6)
+  ImGui.DrawList_AddCircle(dl, cx, cy, s * 0.11, col, 0, 1.3)
+end
+
+local function icon_plus(dl, cx, cy, s, col)
+  local h = s * 0.32
+  ImGui.DrawList_AddLine(dl, cx - h, cy, cx + h, cy, col, 1.8)
+  ImGui.DrawList_AddLine(dl, cx, cy - h, cx, cy + h, col, 1.8)
+end
+
+local function icon_open(dl, cx, cy, s, col)
+  local w, h = s * 0.8, s * 0.62
+  local x, y = cx - w / 2, cy - h / 2
+  ImGui.DrawList_AddRect(dl, x, y + h * 0.18, x + w, y + h, col, 2, 0, 1.4)
+  ImGui.DrawList_AddLine(dl, x + 1, y + 1, x + w * 0.42, y + 1, col, 1.6)
+end
+
+local function icon_button(id, draw, tip, size)
+  size = size or ImGui.GetFrameHeight(ctx)
+  local pressed = ImGui.InvisibleButton(ctx, id, size, size)
+  local hovered, active = ImGui.IsItemHovered(ctx), ImGui.IsItemActive(ctx)
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local dl = ImGui.GetWindowDrawList(ctx)
+  local bgc = active and with_alpha(settings.col_accent, 0.35)
+    or (hovered and lighten(settings.col_frame, 0.08) or settings.col_frame)
+  ImGui.DrawList_AddRectFilled(dl, x1, y1, x1 + size, y1 + size, bgc, 6)
+  draw(dl, x1 + size / 2, y1 + size / 2, size * 0.62, hovered and settings.col_text or dim_text(0.75))
+  if tip and hovered then ImGui.SetTooltip(ctx, tip) end
+  return pressed
+end
+
+------------------------------------------------------------------------
+-- Cover art
+------------------------------------------------------------------------
+-- Greedy word wrap, returns lines that fit `w` in the current font.
+local function wrap_lines(text, w, max_lines)
+  local lines, cur = {}, ''
+  for word in text:gmatch('%S+') do
+    local try = cur == '' and word or (cur .. ' ' .. word)
+    if cur ~= '' and ImGui.CalcTextSize(ctx, try) > w then
+      lines[#lines + 1] = cur
+      cur = word
+    else
+      cur = try
+    end
+  end
+  if cur ~= '' then lines[#lines + 1] = cur end
+  if max_lines and #lines > max_lines then
+    local keep = {}
+    for i = 1, max_lines do keep[i] = lines[i] end
+    keep[max_lines] = fit_text(keep[max_lines] .. ' ' .. lines[max_lines + 1], w)
+    lines = keep
+  end
+  return lines
+end
+
+-- A cover made from the project name: same name, same picture.
+local function draw_generated_cover(dl, x1, y1, x2, y2, e)
+  local w, h = x2 - x1, y2 - y1
+  local seed = hash(e.name)
+  local function rnd()
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    return seed / 0x7FFFFFFF
+  end
+  local hue = rnd()
+  local style = math.floor(rnd() * 4)
+
+  if e.template then
+    local base = lighten(settings.col_frame, 0.04)
+    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, base)
+    icon_template(dl, x1 + w / 2, y1 + h / 2, math.min(w, h) * 0.5, dim_text(0.45))
+    return
+  end
+
+  local top, bottom = hsv(hue, 0.55, 0.32), hsv(hue + 0.08, 0.7, 0.12)
+  ImGui.DrawList_AddRectFilledMultiColor(dl, x1, y1, x2, y2, top, top, bottom, bottom)
+  ImGui.DrawList_PushClipRect(dl, x1, y1, x2, y2, true)
+  if style == 0 then -- sun over a horizon
+    local cx, cy = x1 + w * (0.3 + rnd() * 0.4), y1 + h * (0.32 + rnd() * 0.15)
+    ImGui.DrawList_AddCircleFilled(dl, cx, cy, w * 0.26, hsv(hue + 0.5, 0.25, 0.95, 0.10), 48)
+    ImGui.DrawList_AddCircleFilled(dl, cx, cy, w * 0.17, hsv(hue + 0.55, 0.5, 0.92, 0.95), 48)
+    local hy = y1 + h * 0.62
+    ImGui.DrawList_AddRectFilledMultiColor(dl, x1, hy, x2, y2,
+      hsv(hue, 0.6, 0.18, 1), hsv(hue, 0.6, 0.18, 1), hsv(hue, 0.6, 0.08, 1), hsv(hue, 0.6, 0.08, 1))
+    for i = 1, 4 do
+      local ly = hy + (y2 - hy) * (i / 5) ^ 1.5
+      ImGui.DrawList_AddLine(dl, x1, ly, x2, ly, hsv(hue + 0.55, 0.4, 0.9, 0.12), 1)
+    end
+  elseif style == 1 then -- track lanes, like an arrange view
+    local lanes = 5 + math.floor(rnd() * 4)
+    local lh = h / (lanes + 1)
+    local track_list = info[e.path] and info[e.path].track_list
+    for i = 1, lanes do
+      local ly = y1 + lh * (i - 0.5)
+      local x = x1 + w * rnd() * 0.25
+      local tr = track_list and track_list[i]
+      local col = (tr and tr.col) and with_alpha(tr.col, 0.85) or hsv(hue + rnd() * 0.25, 0.45, 0.85, 0.85)
+      while x < x2 do
+        local len = w * (0.15 + rnd() * 0.4)
+        ImGui.DrawList_AddRectFilled(dl, x, ly + lh * 0.12, math.min(x2, x + len), ly + lh * 0.82, col, 2)
+        x = x + len + w * (0.03 + rnd() * 0.12)
+      end
+    end
+  elseif style == 2 then -- rings from a corner
+    local cx = rnd() < 0.5 and x1 or x2
+    local cy = y1 + h * (0.7 + rnd() * 0.3)
+    local col = hsv(hue + 0.45, 0.35, 0.95, 0.5)
+    for i = 1, 14 do
+      ImGui.DrawList_AddCircle(dl, cx, cy, w * 0.09 * i, col, 64, 1.2 + (i % 3) * 0.4)
+    end
+  else -- a waveform
+    local cy = y1 + h * 0.45
+    local col = hsv(hue + 0.5, 0.35, 0.95, 0.9)
+    local n = 34
+    local bw = w / n
+    local f1, f2 = 2 + rnd() * 4, 5 + rnd() * 9
+    for i = 0, n - 1 do
+      local x = x1 + i * bw
+      local amp = (0.25 + 0.75 * math.abs(math.sin(i / n * f1 * math.pi)) * (0.6 + 0.4 * math.sin(i * f2)))
+      local hh = h * 0.28 * amp
+      ImGui.DrawList_AddRectFilled(dl, x + bw * 0.2, cy - hh, x + bw * 0.8, cy + hh, col, bw * 0.3)
+    end
+  end
+  ImGui.DrawList_PopClipRect(dl)
+end
+
+-- Draws the cover in the box; big covers get the project name printed on them.
+local function draw_cover(dl, x1, y1, size, e, with_label)
+  local x2, y2 = x1 + size, y1 + size
+  local img = cover_image(e)
+  if img then
+    local iw, ih = ImGui.Image_GetSize(img)
+    local u0, v0, u1, v1 = 0, 0, 1, 1
+    if iw > ih then local d = (1 - ih / iw) / 2; u0, u1 = d, 1 - d
+    elseif ih > iw then local d = (1 - iw / ih) / 2; v0, v1 = d, 1 - d end
+    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, size > 60 and 6 or 4)
+    return
+  end
+  draw_generated_cover(dl, x1, y1, x2, y2, e)
+  if with_label and not e.template and size >= 64 then
+    local fsz = math.max(9, math.min(20, size * 0.085))
+    ImGui.PushFont(ctx, font_bold, fsz)
+    local pad = size * 0.09
+    local lines = wrap_lines(e.name:upper(), size - pad * 2, 3)
+    local lh = ImGui.GetTextLineHeight(ctx)
+    local y = y2 - pad - lh * #lines
+    for _, l in ipairs(lines) do
+      ImGui.DrawList_AddText(dl, x1 + pad + 1, y + 1, 0x00000099, l)
+      ImGui.DrawList_AddText(dl, x1 + pad, y, 0xFFFFFFF2, l)
+      y = y + lh
+    end
+    ImGui.PopFont(ctx)
+  end
+  ImGui.DrawList_AddRect(dl, x1, y1, x2, y2, 0xFFFFFF14, 0, 0, 1)
+end
+
+-- A cover as a layout item.
+local function cover_item(e, size, with_label)
+  local x, y = ImGui.GetCursorScreenPos(ctx)
+  ImGui.Dummy(ctx, size, size)
+  if ImGui.IsItemVisible(ctx) then draw_cover(ImGui.GetWindowDrawList(ctx), x, y, size, e, with_label) end
+end
+
+------------------------------------------------------------------------
+-- Actions
+------------------------------------------------------------------------
+local function refresh_open_projects()
+  local open = {}
+  local i = 0
+  while true do
+    local p, fn = r.EnumProjects(i)
+    if not p then break end
+    if fn and fn ~= '' then open[pkey(fn)] = p end
+    i = i + 1
+  end
+  state.open_projects = open
+  local _, fn = r.EnumProjects(-1)
+  state.active_key = pkey(fn)
+end
+
+local function is_pinned(path)
+  local k = pkey(path)
+  for i, p in ipairs(lib.pins) do
+    if pkey(p) == k then return i end
+  end
+end
+
+local function toggle_pin(path)
+  local i = is_pinned(path)
+  if i then table.remove(lib.pins, i); toast('Unpinned ' .. stem(path))
+  else lib.pins[#lib.pins + 1] = path; toast('Pinned ' .. stem(path)) end
+  save_lib()
+end
+
+local function remove_from_list(e)
+  local t = info[e.path]
+  lib.hidden[e.path] = (t and t.saved) or 0
+  local i = is_pinned(e.path)
+  if i then table.remove(lib.pins, i) end
+  save_lib()
+  toast('Removed ' .. e.name .. ' from the list')
+end
+
+local function is_hidden(path)
+  local h = lib.hidden[path]
+  if h == nil then return false end
+  local t = info[path]
+  if t and t.saved and h ~= 0 and t.saved > h then -- saved again since: show it again
+    lib.hidden[path] = nil
+    save_lib()
+    return false
+  end
+  return true
+end
+
+local function after_open()
+  if settings.close_after_open then state.open = false end
+end
+
+local function open_project(path, new_tab)
+  if new_tab == nil then new_tab = settings.new_tab end
+  if not file_exists(path) then
+    missing[path] = true
+    toast('File not found: ' .. path)
+    return
+  end
+  refresh_open_projects()
+  local proj = state.open_projects[pkey(path)]
+  if proj then
+    r.SelectProjectInstance(proj)
+    toast('Switched to ' .. stem(path))
+    after_open()
+    return
+  end
+  if new_tab then r.Main_OnCommand(CMD_NEW_TAB, 0) end
+  r.Main_openProject(path)
+  local _, fn = r.EnumProjects(-1)
+  if pkey(fn) == pkey(path) then
+    toast('Opened ' .. stem(path))
+    state.recent_t = -1e9 -- re-read the recent list
+    after_open()
+  end
+end
+
+local function open_file_dialog()
+  local start = state.recent[1] and dirname(state.recent[1]) or ''
+  local ok, path = r.GetUserFileNameForRead(start, 'Open project', '*.rpp;*.RPP')
+  if ok and path and path ~= '' then open_project(path) end
+end
+
+local function choose_cover(e)
+  local ok, path = r.GetUserFileNameForRead(e.dir, 'Choose a cover image for ' .. e.name, '*.png;*.jpg;*.jpeg')
+  if ok and path and path ~= '' then
+    lib.covers[e.path] = path
+    images[path] = nil
+    save_lib()
+  end
+end
+
+------------------------------------------------------------------------
+-- New project
+------------------------------------------------------------------------
+local METERS = { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 5, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } }
+
+local function new_form(template_path)
+  state.new = {
+    name = '',
+    template = template_path,  -- nil: REAPER's default new project
+    bpm = 120, num = 4, den = 4,
+    folder = default_project_folder(),
+    new_tab = settings.new_tab,
+    error = nil,
+    focus = true,
+    tempo_from = nil,          -- template whose tempo we filled in
+  }
+  state.page = 'new'
+  if not state.templates then state.templates_t = -1e9 end
+end
+
+local function safe_name(s)
+  s = trim((s or ''):gsub('[\\/:%*%?"<>|%c]', '-'))
+  s = s:gsub('^%.+', '')
+  return s
+end
+
+local function apply_tempo(bpm, num, den)
+  local cnt = r.CountTempoTimeSigMarkers(0)
+  if cnt > 0 then
+    local _, timepos, _, _, _, _, _, linear = r.GetTempoTimeSigMarker(0, 0)
+    r.SetTempoTimeSigMarker(0, 0, timepos, -1, -1, bpm, num, den, linear)
+  else
+    local cur_num, cur_den = r.TimeMap_GetTimeSigAtTime(0, 0)
+    if cur_num == num and cur_den == den then
+      r.SetCurrentBPM(0, bpm, false)
+    else
+      r.SetTempoTimeSigMarker(0, -1, 0, -1, -1, bpm, num, den, false)
+    end
+  end
+  r.UpdateTimeline()
+end
+
+local function create_project()
+  local f = state.new
+  f.error = nil
+  local name = safe_name(f.name)
+  if name == '' then f.error = 'Give the project a name.' return end
+  local base = trim(f.folder or '')
+  if base == '' then f.error = 'Choose a folder for the project.' return end
+  local dir = base .. SEP .. name
+  local rpp = dir .. SEP .. name .. '.rpp'
+  if file_exists(rpp) then f.error = 'There\'s already a project called "' .. name .. '" in that folder.' return end
+  if f.template and not file_exists(f.template) then f.error = 'The template file is missing.' return end
+
+  -- 1. A fresh project, in a new tab or in this one (REAPER asks to save the current one).
+  if f.new_tab then
+    r.Main_OnCommand(CMD_NEW_TAB, 0)
+  else
+    r.Main_OnCommand(CMD_NEW_PROJECT, 0)
+    -- Cancelled the save prompt: the old project is still here and still unsaved.
+    if r.IsProjectDirty(0) ~= 0 then
+      f.error = 'Cancelled: the current project is still open.'
+      return
+    end
+  end
+  -- The project in front is now new and empty, so loading the template asks nothing.
+  if f.template then r.Main_openProject('template:' .. f.template) end
+
+  -- 2. Tempo and meter.
+  r.Undo_BeginBlock()
+  apply_tempo(f.bpm, f.num, f.den)
+  r.Undo_EndBlock('Set tempo and time signature', -1)
+
+  -- 3. Save it into its own folder.
+  r.RecursiveCreateDirectory(dir, 0)
+  r.Main_SaveProjectEx(0, rpp, 0)
+  if not file_exists(rpp) then
+    f.error = 'Couldn\'t save to ' .. dir .. '. Check that the folder is writable.'
+    return
+  end
+  local _, cur = r.EnumProjects(-1)
+  if pkey(cur) ~= pkey(rpp) then r.Main_openProject('noprompt:' .. rpp) end
+
+  settings.project_folder = base
+  settings.new_tab = f.new_tab
+  save_settings()
+  state.recent_t = -1e9
+  state.page = 'browse'
+  state.view_set = 'recent'
+  state.sel.recent = rpp
+  toast('Created ' .. name)
+  after_open()
+end
+
+local function browse_folder()
+  local f = state.new
+  if r.JS_Dialog_BrowseForFolder then
+    local rv, folder = r.JS_Dialog_BrowseForFolder('Where should new projects go?', f.folder)
+    if rv == 1 and folder and folder ~= '' then f.folder = folder end
+  else
+    -- Without js_ReaScriptAPI: pick any file inside the folder.
+    local ok, path = r.GetUserFileNameForRead(f.folder, 'Pick any file in the folder for new projects', '')
+    if ok and path ~= '' then f.folder = dirname(path) end
+  end
+end
+
+------------------------------------------------------------------------
+-- Lists
+------------------------------------------------------------------------
+local function query_words()
+  local words = {}
+  for w in state.query:lower():gmatch('%S+') do words[#words + 1] = w end
+  return words
+end
+
+local function matches(e, words)
+  if #words == 0 then return true end
+  local t = info[e.path]
+  local hay = (e.name .. ' ' .. e.folder .. ' ' .. (e.sub or '') .. ' ' .. ((t and t.notes) or '')):lower()
+  for _, w in ipairs(words) do
+    if not hay:find(w, 1, true) then return false end
+  end
+  return true
+end
+
+local function view() return settings.view end
+
+local function build_list()
+  local v = view()
+  local words = query_words()
+  local src = {}
+  if v == 'templates' then
+    src = state.templates or {}
+  elseif v == 'pinned' then
+    for _, p in ipairs(lib.pins) do src[#src + 1] = entry_for(p) end
+  else
+    for _, p in ipairs(state.recent) do
+      if not is_hidden(p) then src[#src + 1] = entry_for(p) end
+    end
+  end
+  local list = {}
+  for i, e in ipairs(src) do
+    if matches(e, words) then
+      e._order = i
+      list[#list + 1] = e
+    end
+  end
+  local s = settings.sort
+  if v ~= 'templates' and s == 'saved' then
+    table.sort(list, function(a, b)
+      local ta, tb = info[a.path] and info[a.path].saved or 0, info[b.path] and info[b.path].saved or 0
+      if ta ~= tb then return ta > tb end
+      return a._order < b._order
+    end)
+  elseif s == 'name' then
+    table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+  end
+  state.list = list
+  return list
+end
+
+local function selected_entry()
+  local key = state.sel[view()]
+  if key then
+    for i, e in ipairs(state.list) do
+      if e.path == key then return e, i end
+    end
+  end
+  local e = state.list[1]
+  if e then state.sel[view()] = e.path end
+  return e, e and 1 or nil
+end
+
+local function select_index(i)
+  local e = state.list[i]
+  if e then
+    state.sel[view()] = e.path
+    state.scroll_to_sel = true
+  end
+end
+
+local function activate(e)
+  if not e then return end
+  if e.template then new_form(e.path) else later(open_project, e.path) end
+end
+
+local function refresh(now)
+  if now - state.recent_t > 3 then
+    state.recent_t = now
+    local paths = read_recent()
+    local sig = table.concat(paths, '\n')
+    if sig ~= state.recent_sig then
+      state.recent_sig = sig
+      state.recent = paths
+    end
+  end
+  if (view() == 'templates' or state.page == 'new') and now - state.templates_t > 10 then
+    state.templates_t = now
+    state.templates, state.template_root = scan_templates()
+  end
+end
+
+------------------------------------------------------------------------
+-- Drawing: pieces
+------------------------------------------------------------------------
+local function summary(e, t)
+  if missing[e.path] then return 'File not found' end
+  if not t then return 'Reading…' end
+  if t.bad then return 'Not a REAPER project file' end
+  local parts = { plural(t.tracks, 'track') }
+  if t.bpm then parts[#parts + 1] = fmt_bpm(t.bpm) end
+  if t.num and t.den then parts[#parts + 1] = t.num .. '/' .. t.den end
+  return table.concat(parts, ' · ')
+end
+
+local function draw_context_menu(e)
+  if not ImGui.BeginPopupContextItem(ctx) then return end
+  state.sel[view()] = e.path
+  if e.template then
+    if ImGui.MenuItem(ctx, 'New project from this template') then new_form(e.path) end
+    if ImGui.MenuItem(ctx, 'Open the template file to edit it') then later(open_project, e.path) end
+  else
+    if ImGui.MenuItem(ctx, 'Open') then later(open_project, e.path, false) end
+    if ImGui.MenuItem(ctx, 'Open in new tab') then later(open_project, e.path, true) end
+    ImGui.Separator(ctx)
+    if ImGui.MenuItem(ctx, is_pinned(e.path) and 'Unpin' or 'Pin') then toggle_pin(e.path) end
+  end
+  if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
+  if ImGui.MenuItem(ctx, 'Copy path') then ImGui.SetClipboardText(ctx, e.path) end
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'Set cover image…') then later(choose_cover, e) end
+  if lib.covers[e.path] ~= nil then
+    if ImGui.MenuItem(ctx, 'Use automatic cover') then lib.covers[e.path] = nil; save_lib() end
+  elseif folder_cover[e.path] then
+    if ImGui.MenuItem(ctx, 'Use generated cover') then lib.covers[e.path] = false; save_lib() end
+  end
+  if not e.template and view() == 'recent' then
+    ImGui.Separator(ctx)
+    if ImGui.MenuItem(ctx, 'Remove from list') then remove_from_list(e) end
+  end
+  ImGui.EndPopup(ctx)
+end
+
+local function pill(dl, x2, cy, text, col)
+  ImGui.PushFont(ctx, font_bold, fs(0.7))
+  local tw, th = ImGui.CalcTextSize(ctx, text)
+  local px, py = 6, 2
+  local x1 = x2 - tw - px * 2
+  ImGui.DrawList_AddRectFilled(dl, x1, cy - th / 2 - py, x2, cy + th / 2 + py, with_alpha(col, 0.18), 99)
+  ImGui.DrawList_AddText(dl, x1 + px, cy - th / 2, col, text)
+  ImGui.PopFont(ctx)
+  return x1
+end
+
+local function draw_row(e, i, selected)
+  local lh = ImGui.GetTextLineHeight(ctx)
+  local row_h = math.max(48, math.floor(lh * 2 + 18))
+  local pressed = ImGui.Selectable(ctx, '##row' .. i, selected,
+    ImGui.SelectableFlags_AllowDoubleClick | ImGui.SelectableFlags_AllowOverlap, 0, row_h)
+  local hovered = ImGui.IsItemHovered(ctx)
+  if pressed then state.sel[view()] = e.path end
+  if hovered and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then activate(e) end
+  draw_context_menu(e)
+  if state.scroll_to_sel and selected then
+    ImGui.SetScrollHereY(ctx, 0.5)
+    state.scroll_to_sel = false
+  end
+  if not ImGui.IsItemVisible(ctx) then return end
+  want_info(e.path)
+
+  local dl = ImGui.GetWindowDrawList(ctx)
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local x2, y2 = ImGui.GetItemRectMax(ctx)
+  if selected then ImGui.DrawList_AddRectFilled(dl, x1, y1 + 3, x1 + 3, y2 - 3, settings.col_accent, 2) end
+  local t = info[e.path]
+  local gone = missing[e.path]
+
+  local th = row_h - 12
+  draw_cover(dl, x1 + 10, y1 + 6, th, e, false)
+  local tx = x1 + 10 + th + 12
+
+  -- right side: age + badges
+  local cy = (y1 + y2) / 2
+  local right = x2 - 10
+  local age = e.template and (e.sub or '') or fmt_age(t and t.saved)
+  if age ~= '' then
+    ImGui.PushFont(ctx, nil, fs(0.82))
+    local aw = ImGui.CalcTextSize(ctx, age)
+    local max_aw = math.max(40, (x2 - tx) * 0.3)
+    if aw > max_aw then age = fit_text(age, max_aw); aw = ImGui.CalcTextSize(ctx, age) end
+    ImGui.DrawList_AddText(dl, right - aw, cy - ImGui.GetTextLineHeight(ctx) / 2, dim_text(0.5), age)
+    ImGui.PopFont(ctx)
+    right = right - aw - 10
+  end
+  if not e.template then
+    if state.open_projects[pkey(e.path)] then
+      right = pill(dl, right, cy, pkey(e.path) == state.active_key and 'CURRENT' or 'OPEN', settings.col_accent) - 8
+    end
+    if view() ~= 'pinned' and is_pinned(e.path) then
+      icon_pin(dl, right - 6, cy, lh * 0.85, dim_text(0.55), true)
+      right = right - 18
+    end
+  end
+
+  local text_w = math.max(20, right - tx - 4)
+  local name_col = gone and dim_text(0.45) or settings.col_text
+  ImGui.PushFont(ctx, font_bold, fs(0.98))
+  local nlh = ImGui.GetTextLineHeight(ctx)
+  local ny = cy - (nlh + lh * 0.85 + 2) / 2
+  ImGui.DrawList_AddText(dl, tx, ny, name_col, fit_text(e.name, text_w))
+  ImGui.PopFont(ctx)
+  ImGui.PushFont(ctx, nil, fs(0.84))
+  local sub = summary(e, t)
+  ImGui.DrawList_AddText(dl, tx, ny + nlh + 2, gone and 0xE0705AFF or dim_text(0.5), fit_text(sub, text_w))
+  ImGui.PopFont(ctx)
+end
+
+local function draw_list(w, h)
+  if not ImGui.BeginChild(ctx, '##list', w, h) then ImGui.EndChild(ctx) return end
+  local list = state.list
+  local sel = state.sel[view()]
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 0, 2)
+  for i, e in ipairs(list) do
+    ImGui.PushID(ctx, i)
+    draw_row(e, i, e.path == sel)
+    ImGui.PopID(ctx)
+  end
+  ImGui.PopStyleVar(ctx)
+
+  if #list == 0 then
+    ImGui.Dummy(ctx, 0, 24)
+    local msg
+    if state.query ~= '' then msg = 'Nothing matches "' .. state.query .. '".'
+    elseif view() == 'pinned' then msg = 'Nothing pinned yet.\nRight-click a project, or use Pin in its details, to keep it here.'
+    elseif view() == 'templates' then
+      msg = 'No project templates yet.\nIn REAPER: File > Project templates > Save project as template…'
+    else msg = 'No recent projects yet.\nOpen or create one and it shows up here.' end
+    ImGui.PushTextWrapPos(ctx, 0)
+    ImGui.TextColored(ctx, dim_text(0.5), msg)
+    ImGui.PopTextWrapPos(ctx)
+  end
+  ImGui.EndChild(ctx)
+end
+
+local function meta_row(label, value, col_x)
+  ImGui.TextColored(ctx, dim_text(0.5), label)
+  ImGui.SameLine(ctx, col_x)
+  ImGui.Text(ctx, value)
+end
+
+-- Little picture of the first tracks, with their colors and folder indents.
+local function draw_track_map(e, t, w, max_rows)
+  if not t or not t.track_list or #t.track_list == 0 then return end
+  local dl = ImGui.GetWindowDrawList(ctx)
+  ImGui.PushFont(ctx, nil, fs(0.8))
+  local lh = ImGui.GetTextLineHeight(ctx)
+  local rows = math.min(#t.track_list, max_rows)
+  local x, y = ImGui.GetCursorScreenPos(ctx)
+  for i = 1, rows do
+    local tr = t.track_list[i]
+    local ry = y + (i - 1) * (lh + 3)
+    local indent = math.min(tr.depth or 0, 4) * 10
+    local col = tr.col or dim_text(0.25)
+    ImGui.DrawList_AddRectFilled(dl, x + indent, ry + 2, x + indent + 4, ry + lh - 2, col, 2)
+    local name = (tr.name and tr.name ~= '') and tr.name or ('Track ' .. i)
+    ImGui.DrawList_AddText(dl, x + indent + 10, ry, tr.name and dim_text(0.8) or dim_text(0.4),
+      fit_text(name, w - indent - 10))
+  end
+  ImGui.Dummy(ctx, w, rows * (lh + 3))
+  if t.tracks > rows then ImGui.TextColored(ctx, dim_text(0.4), '+ ' .. plural(t.tracks - rows, 'more track')) end
+  ImGui.PopFont(ctx)
+end
+
+local function draw_details(e, w, compact)
+  local t = info[e.path]
+  want_info(e.path)
+  local gone = missing[e.path]
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+
+  if compact then
+    -- cover beside the name, everything else below
+    local size = 76
+    cover_item(e, size, false)
+    ImGui.SameLine(ctx, 0, 12)
+    ImGui.BeginGroup(ctx)
+    eyebrow(e.template and 'Template' or 'Selected project')
+    ImGui.PushFont(ctx, font_bold, fs(1.15))
+    ImGui.Text(ctx, fit_text(e.name, w - size - 14))
+    ImGui.PopFont(ctx)
+    ImGui.PushFont(ctx, nil, fs(0.86))
+    ImGui.TextColored(ctx, gone and 0xE0705AFF or dim_text(0.55), fit_text(summary(e, t), w - size - 14))
+    ImGui.PopFont(ctx)
+    ImGui.EndGroup(ctx)
+  else
+    eyebrow(e.template and 'Selected template' or 'Selected project')
+    cover_item(e, math.min(w, 240), true)
+    local cap
+    if lib.covers[e.path] then cap = 'Cover · your image'
+    elseif lib.covers[e.path] == nil and folder_cover[e.path] then cap = 'Cover · ' .. basename(folder_cover[e.path])
+    elseif not e.template then cap = 'Generated cover · right-click to set an image' end
+    if cap then
+      ImGui.PushFont(ctx, nil, fs(0.76))
+      ImGui.TextColored(ctx, dim_text(0.4), fit_text(cap, w))
+      ImGui.PopFont(ctx)
+    end
+    ImGui.PushFont(ctx, font_bold, fs(1.2))
+    ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
+    ImGui.Text(ctx, e.name)
+    ImGui.PopTextWrapPos(ctx)
+    ImGui.PopFont(ctx)
+  end
+
+  local sub = (t and t.notes and t.notes:match('^[^\n]+')) or (e.template and e.sub) or e.folder
+  if sub and sub ~= e.name and not compact then
+    ImGui.PushFont(ctx, nil, fs(0.86))
+    ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
+    ImGui.TextColored(ctx, dim_text(0.55), sub)
+    ImGui.PopTextWrapPos(ctx)
+    ImGui.PopFont(ctx)
+  end
+
+  -- actions
+  ImGui.Dummy(ctx, 0, 2)
+  if e.template then
+    if primary_button('Use template  →', w) then new_form(e.path) end
+    if link_button('Edit template file') then later(open_project, e.path) end
+  else
+    local is_open = state.open_projects[pkey(e.path)]
+    local label = is_open and (pkey(e.path) == state.active_key and 'Go to project  →' or 'Switch to tab  →') or 'Open project  →'
+    if gone then ImGui.BeginDisabled(ctx) end
+    if primary_button(label, w) then later(open_project, e.path) end
+    if gone then ImGui.EndDisabled(ctx) end
+    if not is_open then
+      local rv, v = ImGui.Checkbox(ctx, 'Open in new tab', settings.new_tab)
+      if rv then settings.new_tab = v; save_settings() end
+    end
+    local pinned = is_pinned(e.path)
+    if link_button(pinned and 'Unpin' or 'Pin project') then toggle_pin(e.path) end
+    ImGui.SameLine(ctx, 0, 2)
+  end
+  if not e.template then
+    if link_button('Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
+  end
+
+  -- facts
+  if t and not t.bad then
+    ImGui.Dummy(ctx, 0, 2)
+    ImGui.PushFont(ctx, nil, fs(0.86))
+    local col_x = ImGui.GetCursorPosX(ctx) + math.min(110, w * 0.45)
+    if compact then col_x = ImGui.GetCursorPosX(ctx) + math.min(100, w * 0.4) end
+    meta_row('Tracks', tostring(t.tracks), col_x)
+    meta_row('Tempo', fmt_bpm(t.bpm) or '-', col_x)
+    meta_row('Time signature', (t.num and t.den) and (t.num .. '/' .. t.den) or '-', col_x)
+    if t.srate and t.srate > 0 then meta_row('Sample rate', ('%g kHz'):format(t.srate / 1000), col_x) end
+    if not e.template then
+      meta_row('Length', fmt_len(t.length), col_x)
+      meta_row('Items', tostring(t.items), col_x)
+    end
+    meta_row('Last saved', fmt_date(t.saved), col_x)
+    meta_row('File size', fmt_size(t.size), col_x)
+    ImGui.PopFont(ctx)
+
+    if t.notes and t.notes:find('\n') and not compact then
+      ImGui.Dummy(ctx, 0, 2)
+      eyebrow('Notes')
+      ImGui.PushFont(ctx, nil, fs(0.86))
+      ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
+      ImGui.TextColored(ctx, dim_text(0.7), t.notes)
+      ImGui.PopTextWrapPos(ctx)
+      ImGui.PopFont(ctx)
+    end
+
+    if #t.track_list > 0 then
+      ImGui.Dummy(ctx, 0, 2)
+      eyebrow('Tracks')
+      draw_track_map(e, t, w, compact and 8 or 14)
+    end
+  end
+
+  ImGui.Dummy(ctx, 0, sp)
+  ImGui.PushFont(ctx, nil, fs(0.76))
+  ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
+  ImGui.TextColored(ctx, dim_text(0.4), e.path)
+  ImGui.PopTextWrapPos(ctx)
+  ImGui.PopFont(ctx)
+end
+
+local function draw_inspector(w, h, compact)
+  ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, settings.col_panel)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 14, 14)
+  local visible = ImGui.BeginChild(ctx, '##inspector', w, h, ImGui.ChildFlags_AlwaysUseWindowPadding)
+  ImGui.PopStyleVar(ctx)
+  ImGui.PopStyleColor(ctx)
+  if visible then
+    local e = selected_entry()
+    local iw = ImGui.GetContentRegionAvail(ctx)
+    if e then
+      draw_details(e, iw, compact)
+    else
+      ImGui.TextColored(ctx, dim_text(0.45), 'Select a project to see its details.')
+    end
+  end
+  ImGui.EndChild(ctx)
+end
+
+-- "Pick up where you left off": the newest recent project that isn't the one in front.
+local function resume_candidate()
+  for _, p in ipairs(state.recent) do
+    if not is_hidden(p) and pkey(p) ~= state.active_key and not missing[p] then return entry_for(p) end
+  end
+end
+
+local function draw_resume(w)
+  local e = resume_candidate()
+  if not e then return 0 end
+  want_info(e.path)
+  local t = info[e.path]
+  local narrow = w < 460
+  local cover = narrow and 56 or 76
+  local h = cover + 28
+  ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, settings.col_panel)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 14, 14)
+  if ImGui.BeginChild(ctx, '##resume', w, h, ImGui.ChildFlags_AlwaysUseWindowPadding,
+      ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse) then
+    local inner = ImGui.GetContentRegionAvail(ctx)
+    local btn = 'Continue  →'
+    local bw = button_width(btn)
+    local show_btn = inner - cover - bw - 24 > 120
+    cover_item(e, cover, not narrow)
+    if ImGui.IsItemHovered(ctx) and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then later(open_project, e.path) end
+    ImGui.SameLine(ctx, 0, 14)
+    ImGui.BeginGroup(ctx)
+    local tw = inner - cover - 14 - (show_btn and (bw + 12) or 0)
+    local lh = ImGui.GetTextLineHeight(ctx)
+    ImGui.Dummy(ctx, 0, math.max(0, (cover - lh * 3.2) / 2 - 4))
+    eyebrow('Pick up where you left off')
+    ImGui.PushFont(ctx, font_bold, fs(narrow and 1.1 or 1.3))
+    ImGui.Text(ctx, fit_text(e.name, tw))
+    ImGui.PopFont(ctx)
+    ImGui.PushFont(ctx, nil, fs(0.84))
+    local line = summary(e, t)
+    if t and t.saved then line = line .. ' · saved ' .. fmt_age(t.saved):lower() end
+    ImGui.TextColored(ctx, dim_text(0.55), fit_text(line, tw))
+    ImGui.PopFont(ctx)
+    ImGui.EndGroup(ctx)
+    if not show_btn then
+      -- narrow: the whole card opens it
+      local x1, y1 = ImGui.GetWindowPos(ctx)
+      local ww, wh = ImGui.GetWindowSize(ctx)
+      if ImGui.IsMouseHoveringRect(ctx, x1, y1, x1 + ww, y1 + wh) then
+        ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_Hand)
+        if ImGui.IsMouseClicked(ctx, ImGui.MouseButton_Left) then later(open_project, e.path) end
+      end
+    else
+      local sx, sy = ImGui.GetCursorStartPos(ctx)
+      ImGui.SameLine(ctx, sx + inner - bw)
+      ImGui.SetCursorPosY(ctx, sy + (cover - ImGui.GetFrameHeight(ctx)) / 2)
+      if primary_button(btn) then later(open_project, e.path) end
+    end
+  end
+  ImGui.EndChild(ctx)
+  ImGui.PopStyleVar(ctx)
+  ImGui.PopStyleColor(ctx)
+  return h
+end
+
+------------------------------------------------------------------------
+-- Drawing: layout
+------------------------------------------------------------------------
+local VIEWS = {
+  { 'recent', 'Recent', icon_clock },
+  { 'pinned', 'Pinned', icon_pin },
+  { 'templates', 'Templates', icon_template },
+}
+
+local function set_view(v)
+  if settings.view ~= v then
+    settings.view = v
+    state.query = ''
+    state.scroll_to_sel = true
+  end
+  state.page = 'browse'
+end
+
+local function view_count(v)
+  if v == 'pinned' then return #lib.pins end
+  if v == 'templates' then return state.templates and #state.templates or nil end
+  local n = 0
+  for _, p in ipairs(state.recent) do if not is_hidden(p) then n = n + 1 end end
+  return n
+end
+
+local function draw_sidebar(w, h)
+  ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, settings.col_panel)
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 10, 16)
+  local visible = ImGui.BeginChild(ctx, '##sidebar', w, h, ImGui.ChildFlags_AlwaysUseWindowPadding,
+    ImGui.WindowFlags_NoScrollbar)
+  ImGui.PopStyleVar(ctx)
+  ImGui.PopStyleColor(ctx)
+  if visible then
+    ImGui.Indent(ctx, 6)
+    ImGui.PushFont(ctx, font_bold, fs(0.95))
+    ImGui.Text(ctx, 'R E A P E R')
+    ImGui.PopFont(ctx)
+    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.TextColored(ctx, dim_text(0.45), 'Project dashboard')
+    ImGui.PopFont(ctx)
+    ImGui.Unindent(ctx, 6)
+    ImGui.Dummy(ctx, 0, 8)
+
+    local lh = ImGui.GetTextLineHeight(ctx)
+    local row_h = lh + 14
+    ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 0, 3)
+    ImGui.PushStyleVar(ctx, ImGui.StyleVar_SelectableTextAlign, 0, 0.5)
+    for _, v in ipairs(VIEWS) do
+      local on = state.page == 'browse' and view() == v[1]
+      if ImGui.Selectable(ctx, '##nav' .. v[1], on, 0, 0, row_h) then set_view(v[1]) end
+      local dl = ImGui.GetWindowDrawList(ctx)
+      local x1, y1 = ImGui.GetItemRectMin(ctx)
+      local x2, y2 = ImGui.GetItemRectMax(ctx)
+      local cy = (y1 + y2) / 2
+      local col = on and lighten(settings.col_accent, 0.3) or dim_text(0.8)
+      v[3](dl, x1 + 16, cy, lh * 0.95, col, on)
+      ImGui.DrawList_AddText(dl, x1 + 32, cy - lh / 2, on and settings.col_text or dim_text(0.8), v[2])
+      local n = view_count(v[1])
+      if n and n > 0 then
+        local s = tostring(n)
+        local cw = ImGui.CalcTextSize(ctx, s)
+        ImGui.DrawList_AddText(dl, x2 - cw - 10, cy - lh / 2, dim_text(0.35), s)
+      end
+    end
+    ImGui.PopStyleVar(ctx, 2)
+
+    -- bottom
+    local _, avail_h = ImGui.GetContentRegionAvail(ctx)
+    local fh = ImGui.GetFrameHeight(ctx)
+    local bottom_h = fh * 2 + 8 + lh * 2
+    if avail_h > bottom_h then ImGui.Dummy(ctx, 0, avail_h - bottom_h) end
+    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.TextColored(ctx, dim_text(0.35), 'Your projects.')
+    ImGui.TextColored(ctx, dim_text(0.35), 'Ready when you are.')
+    ImGui.PopFont(ctx)
+    local bw = ImGui.GetContentRegionAvail(ctx)
+    if ImGui.Button(ctx, 'Settings', bw) then state.open_settings = true end
+  end
+  ImGui.EndChild(ctx)
+end
+
+local SORTS = {
+  { 'recent', 'Recent', 'In the order you opened them' },
+  { 'saved', 'Saved', 'Most recently saved first' },
+  { 'name', 'A–Z', 'By name' },
+}
+
+local function draw_search(w)
+  if state.focus_search then ImGui.SetKeyboardFocusHere(ctx); state.focus_search = false end
+  ImGui.SetNextItemWidth(ctx, w)
+  local hint = view() == 'templates' and 'Search templates…' or 'Search projects…'
+  local _
+  _, state.query = ImGui.InputTextWithHint(ctx, '##search', hint, state.query)
+  state.search_active = ImGui.IsItemActive(ctx)
+end
+
+local function draw_heading(w)
+  local titles = {
+    recent = { 'Your studio', 'Pick up where you left off.' },
+    pinned = { 'Pinned', 'The projects you keep coming back to.' },
+    templates = { 'Templates', 'Start something new from a template.' },
+  }
+  local t = titles[view()]
+  local b1, b2 = 'Open file…', '+  New project'
+  local bw = button_width(b1) + button_width(b2) + 8
+  local fit_buttons = w - bw > 220
+  ImGui.BeginGroup(ctx)
+  ImGui.PushFont(ctx, font_bold, fs(1.7))
+  ImGui.Text(ctx, t[1])
+  ImGui.PopFont(ctx)
+  ImGui.TextColored(ctx, dim_text(0.5), t[2])
+  ImGui.EndGroup(ctx)
+  if fit_buttons then
+    ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - bw)
+    ImGui.SetCursorPosY(ctx, ImGui.GetCursorPosY(ctx) + 6)
+    if ImGui.Button(ctx, b1) then state.want_open_file = true end
+    ImGui.SameLine(ctx)
+    if primary_button(b2) then new_form(nil) end
+  end
+end
+
+-- Narrow window: tabs and small buttons instead of the sidebar.
+local function draw_compact_top(w)
+  local opts = { { 'recent', 'Recent' }, { 'pinned', 'Pinned' }, { 'templates', 'Templates' } }
+  local fh = ImGui.GetFrameHeight(ctx)
+  local icons_w = fh * 3 + 8 * 2
+  local seg_w = segmented_width(opts)
+  local cur = state.page == 'browse' and view() or nil
+  local v = segmented('views', opts, cur)
+  if v ~= cur then set_view(v) end
+  local x = ImGui.GetCursorStartPos(ctx) + w - icons_w
+  if seg_w + 8 <= w - icons_w then ImGui.SameLine(ctx, x) else ImGui.SetCursorPosX(ctx, x) end
+  if icon_button('##new', icon_plus, 'New project') then new_form(nil) end
+  ImGui.SameLine(ctx)
+  if icon_button('##openfile', icon_open, 'Open a project file…') then state.want_open_file = true end
+  ImGui.SameLine(ctx)
+  if icon_button('##settings', icon_gear, 'Settings') then state.open_settings = true end
+end
+
+local function draw_browse(w, h)
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local _, spy = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local y0 = ImGui.GetCursorPosY(ctx)
+  local compact = state.compact
+
+  if not compact then
+    draw_heading(w)
+    ImGui.Dummy(ctx, 0, 4)
+  end
+  build_list()
+  local tall_enough = h > (compact and 520 or 460)
+  if view() == 'recent' and state.query == '' and tall_enough then
+    if draw_resume(w) > 0 then ImGui.Dummy(ctx, 0, 4) end
+  end
+
+  -- section bar: title, sort, search
+  ImGui.AlignTextToFramePadding(ctx)
+  local section = ({ recent = 'Recent projects', pinned = 'Pinned projects', templates = 'Project templates' })[view()]
+  local sorts = view() == 'templates' and { SORTS[3] } or SORTS
+  local search_w = math.min(220, math.max(120, w * 0.3))
+  local sort_w = (view() ~= 'templates') and segmented_width(sorts) or 0
+  local title_w = ImGui.CalcTextSize(ctx, section)
+  if title_w + sort_w + search_w + sp * 3 <= w then
+    ImGui.PushFont(ctx, font_bold, fs(0.95))
+    ImGui.Text(ctx, section)
+    ImGui.PopFont(ctx)
+    ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - search_w - (sort_w > 0 and (sort_w + sp) or 0))
+    if sort_w > 0 then
+      local s = segmented('sort', sorts, settings.sort)
+      if s ~= settings.sort then settings.sort = s; save_settings() end
+      ImGui.SameLine(ctx)
+    end
+    draw_search(search_w)
+  else
+    draw_search(w)
+    if sort_w > 0 then
+      local s = segmented('sort', sorts, settings.sort)
+      if s ~= settings.sort then settings.sort = s; save_settings() end
+    end
+  end
+  if settings.sort == 'saved' and view() ~= 'templates' then
+    for _, e in ipairs(state.list) do want_info(e.path) end
+  end
+
+  local used = ImGui.GetCursorPosY(ctx) - y0
+  local rest = h - used
+  if compact then
+    local has_sel = #state.list > 0
+    local insp_h = has_sel and math.min(math.max(180, rest * 0.45), 330) or 0
+    draw_list(0, rest - (has_sel and (insp_h + spy) or 0))
+    if has_sel then draw_inspector(0, insp_h, true) end
+  else
+    local iw = math.max(220, math.min(settings.inspector_w, w * 0.42))
+    draw_list(w - iw - sp * 2, rest)
+    ImGui.SameLine(ctx, 0, sp * 2)
+    draw_inspector(iw, rest, false)
+  end
+end
+
+local function draw_new_page(w, h)
+  local f = state.new
+  if not f then state.page = 'browse' return end
+  local fw = math.min(w, 540)
+  local pad = math.max(0, (w - fw) / 2)
+  if not ImGui.BeginChild(ctx, '##newpage', w, h) then ImGui.EndChild(ctx) return end
+  ImGui.Indent(ctx, pad)
+  ImGui.Dummy(ctx, 0, state.compact and 0 or 10)
+  if link_button('←  Back to dashboard') then state.page = 'browse' end
+  ImGui.Dummy(ctx, 0, 4)
+  eyebrow('New project')
+  ImGui.PushFont(ctx, font_bold, fs(state.compact and 1.4 or 1.8))
+  ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
+  ImGui.Text(ctx, 'Make room for an idea.')
+  ImGui.PopTextWrapPos(ctx)
+  ImGui.PopFont(ctx)
+  ImGui.Dummy(ctx, 0, 8)
+
+  local function label(text)
+    ImGui.PushFont(ctx, nil, fs(0.84))
+    ImGui.TextColored(ctx, dim_text(0.6), text)
+    ImGui.PopFont(ctx)
+  end
+  local _
+
+  label('Name')
+  if f.focus then ImGui.SetKeyboardFocusHere(ctx); f.focus = false end
+  ImGui.SetNextItemWidth(ctx, fw)
+  _, f.name = ImGui.InputTextWithHint(ctx, '##name', 'Untitled project', f.name)
+  local submit = ImGui.IsItemDeactivated(ctx) and
+    (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
+
+  label('Starting point')
+  ImGui.SetNextItemWidth(ctx, fw)
+  local cur_label = f.template and stem(f.template) or 'Blank (REAPER\'s default new project)'
+  if ImGui.BeginCombo(ctx, '##template', cur_label, ImGui.ComboFlags_HeightLarge) then
+    if ImGui.Selectable(ctx, 'Blank (REAPER\'s default new project)', f.template == nil) then f.template = nil end
+    for _, e in ipairs(state.templates or {}) do
+      local text = e.sub and (e.name .. '   (' .. e.sub .. ')') or e.name
+      if ImGui.Selectable(ctx, text .. '##' .. e.path, f.template == e.path) then
+        f.template = e.path
+        want_info(e.path, true)
+      end
+    end
+    if state.templates and #state.templates == 0 then
+      ImGui.TextColored(ctx, dim_text(0.45), 'No templates in ' .. (state.template_root or 'ProjectTemplates'))
+    end
+    ImGui.EndCombo(ctx)
+  end
+  -- take the template's tempo and meter once it has been read
+  if f.template and f.tempo_from ~= f.template then
+    local t = info[f.template]
+    want_info(f.template)
+    if t and not t.bad then
+      f.bpm = t.bpm or f.bpm
+      f.num, f.den = t.num or f.num, t.den or f.den
+      f.tempo_from = f.template
+    end
+  end
+
+  local stack = fw < 360
+  local half = stack and fw or (fw - 12) / 2
+  ImGui.BeginGroup(ctx)
+  label('Tempo (BPM)')
+  ImGui.SetNextItemWidth(ctx, half)
+  local rv, bpm = ImGui.InputDouble(ctx, '##bpm', f.bpm, 1, 10, '%.2f')
+  if rv then f.bpm = math.max(1, math.min(960, bpm)) end
+  ImGui.EndGroup(ctx)
+  if not stack then ImGui.SameLine(ctx, 0, 12) end
+  ImGui.BeginGroup(ctx)
+  label('Time signature')
+  ImGui.SetNextItemWidth(ctx, half)
+  if ImGui.BeginCombo(ctx, '##meter', f.num .. '/' .. f.den) then
+    local found = false
+    for _, m in ipairs(METERS) do
+      local on = m[1] == f.num and m[2] == f.den
+      found = found or on
+      if ImGui.Selectable(ctx, m[1] .. '/' .. m[2], on) then f.num, f.den = m[1], m[2] end
+    end
+    if not found then ImGui.Selectable(ctx, f.num .. '/' .. f.den, true) end
+    ImGui.EndCombo(ctx)
+  end
+  ImGui.EndGroup(ctx)
+
+  label('Project folder')
+  local bb = 'Browse…'
+  ImGui.SetNextItemWidth(ctx, fw - button_width(bb) - 8)
+  _, f.folder = ImGui.InputText(ctx, '##folder', f.folder)
+  ImGui.SameLine(ctx, 0, 8)
+  if ImGui.Button(ctx, bb) then state.want_browse_folder = true end
+
+  local name = safe_name(f.name)
+  if name ~= '' then
+    ImGui.PushFont(ctx, nil, fs(0.78))
+    ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
+    ImGui.TextColored(ctx, dim_text(0.4), 'Saves as ' .. trim(f.folder) .. SEP .. name .. SEP .. name .. '.rpp')
+    ImGui.PopTextWrapPos(ctx)
+    ImGui.PopFont(ctx)
+  end
+
+  local rv2, nt = ImGui.Checkbox(ctx, 'Open in a new project tab', f.new_tab)
+  if rv2 then f.new_tab = nt end
+
+  ImGui.Dummy(ctx, 0, 4)
+  if primary_button('Create project  →', fw, ImGui.GetFrameHeight(ctx) + 6) or submit then
+    state.want_create = true
+  end
+  if f.error then
+    ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
+    ImGui.TextColored(ctx, 0xF08A78FF, f.error)
+    ImGui.PopTextWrapPos(ctx)
+  elseif not f.new_tab and r.IsProjectDirty(0) ~= 0 then
+    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
+    ImGui.TextColored(ctx, dim_text(0.45), 'The current project has unsaved changes: REAPER will ask whether to save them first.')
+    ImGui.PopTextWrapPos(ctx)
+    ImGui.PopFont(ctx)
+  end
+  ImGui.Unindent(ctx, pad)
+  ImGui.EndChild(ctx)
+end
+
+local function draw_footer()
+  local start_x = ImGui.GetCursorPosX(ctx)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+  local text, col
+  if state.toast and r.time_precise() - state.toast_t < 4 then
+    text, col = state.toast, settings.col_accent
+  else
+    col = dim_text(0.4)
+    local n_open = 0
+    for _ in pairs(state.open_projects) do n_open = n_open + 1 end
+    text = plural(#state.list, view() == 'templates' and 'template' or 'project')
+    if n_open > 0 then text = text .. ' · ' .. n_open .. ' open in tabs' end
+    if not state.compact then text = text .. '   |   Double-click or Enter: open   |   Right-click: more' end
+  end
+  ImGui.PushFont(ctx, nil, fs(0.82))
+  local credit = 'Hasy Miller'
+  local cw = ImGui.CalcTextSize(ctx, credit)
+  local show_credit = avail - cw > 260
+  ImGui.AlignTextToFramePadding(ctx)
+  local cx, cy = ImGui.GetCursorScreenPos(ctx)
+  ImGui.PushClipRect(ctx, cx, cy, cx + avail - (show_credit and cw + 16 or 0), cy + ImGui.GetFrameHeight(ctx), true)
+  ImGui.TextColored(ctx, col, text)
+  ImGui.PopClipRect(ctx)
+  if show_credit then
+    ImGui.SameLine(ctx, start_x + avail - cw)
+    ImGui.TextColored(ctx, with_alpha(settings.col_accent, 0.7), credit)
+  end
+  ImGui.PopFont(ctx)
+end
+
+local function draw_settings_modal()
+  if state.open_settings then
+    state.open_settings = false
+    ImGui.OpenPopup(ctx, 'Settings')
+  end
+  if not ImGui.BeginPopupModal(ctx, 'Settings', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local s = settings
+  local _, rv
+
+  ImGui.SeparatorText(ctx, 'Opening projects')
+  _, s.close_after_open = ImGui.Checkbox(ctx, 'Close the dashboard after opening a project', s.close_after_open)
+  _, s.new_tab = ImGui.Checkbox(ctx, 'Open projects in a new tab', s.new_tab)
+
+  ImGui.SeparatorText(ctx, 'Look')
+  ImGui.SetNextItemWidth(ctx, 200); _, s.font_size = ImGui.SliderInt(ctx, 'Font size', s.font_size, 11, 22)
+  local cflags = ImGui.ColorEditFlags_NoInputs
+  local color_rows = {
+    { 'col_accent', 'Accent' }, { 'col_bg', 'Background' }, { 'col_panel', 'Panels' },
+    { 'col_frame', 'Buttons / fields' }, { 'col_text', 'Text' },
+  }
+  for i, c in ipairs(color_rows) do
+    if i % 2 == 0 then ImGui.SameLine(ctx, 190) end
+    _, s[c[1]] = ImGui.ColorEdit4(ctx, c[2], s[c[1]], cflags)
+  end
+  if ImGui.Button(ctx, 'Reset colors') then
+    for k, v in pairs(DEFAULT_COLORS) do s[k] = v end
+  end
+
+  ImGui.SeparatorText(ctx, 'List')
+  local n_hidden = 0
+  for _ in pairs(lib.hidden) do n_hidden = n_hidden + 1 end
+  if n_hidden == 0 then ImGui.BeginDisabled(ctx) end
+  if ImGui.Button(ctx, ('Show removed projects again (%d)'):format(n_hidden)) then
+    lib.hidden = {}
+    save_lib()
+  end
+  if n_hidden == 0 then ImGui.EndDisabled(ctx) end
+  ImGui.SameLine(ctx)
+  rv = ImGui.Button(ctx, 'Re-read all projects')
+  if rv then
+    for path in pairs(info) do checked[path] = nil end
+    cache = {}
+    cache_dirty = true
+    state.templates_t = -1e9
+    for path in pairs(entries) do want_info(path, true) end
+  end
+
+  ImGui.Separator(ctx)
+  if ImGui.Button(ctx, 'Open data folder') then reveal_in_file_manager(DATA_DIR) end
+  ImGui.SameLine(ctx)
+  ImGui.AlignTextToFramePadding(ctx)
+  ImGui.TextDisabled(ctx, SCRIPT_NAME .. ' v' .. VERSION)
+  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - button_width('Done') - 16)
+  if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
+    save_settings()
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
+------------------------------------------------------------------------
+-- Keyboard
+------------------------------------------------------------------------
+local function any_popup_open()
+  return ImGui.IsPopupOpen(ctx, '', ImGui.PopupFlags_AnyPopupId | ImGui.PopupFlags_AnyPopupLevel)
+end
+
+local function handle_keys(popup_was_open)
+  if popup_was_open or any_popup_open() then return end
+  if not ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows) then return end
+  local ctrl = ImGui.IsKeyDown(ctx, ImGui.Mod_Ctrl)
+  if ctrl and ImGui.IsKeyPressed(ctx, ImGui.Key_N) then new_form(nil) return end
+  if ctrl and ImGui.IsKeyPressed(ctx, ImGui.Key_O) then state.want_open_file = true return end
+
+  if state.page == 'new' then
+    if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then state.page = 'browse' end
+    return
+  end
+  if ctrl and ImGui.IsKeyPressed(ctx, ImGui.Key_F) then state.focus_search = true end
+  local typing = ImGui.IsAnyItemActive(ctx) and not state.search_active
+  if typing then return end
+
+  local n = #state.list
+  local _, i = selected_entry()
+  local function move(d)
+    if n == 0 then return end
+    select_index(math.max(1, math.min(n, (i or 0) + d)))
+  end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_DownArrow) then move(1) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_UpArrow) then move(-1) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_PageDown) then move(8) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_PageUp) then move(-8) end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter) then
+    activate(state.list[i or 0])
+  end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) and state.query ~= '' then state.query = '' end
+  if not state.search_active and ImGui.IsKeyPressed(ctx, ImGui.Key_Tab) then
+    local order = { recent = 'pinned', pinned = 'templates', templates = 'recent' }
+    local back = { recent = 'templates', pinned = 'recent', templates = 'pinned' }
+    set_view((ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) and back or order)[view()])
+  end
+end
+
+------------------------------------------------------------------------
+-- Main window
+------------------------------------------------------------------------
+local WINDOW_FLAGS = ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse | ImGui.WindowFlags_NoCollapse
+
+local function draw_main()
+  ImGui.SetNextWindowSize(ctx, 1000, 680, ImGui.Cond_FirstUseEver)
+  ImGui.SetNextWindowSizeConstraints(ctx, 300, 360, 1e5, 1e5)
+  local visible, open = ImGui.Begin(ctx, SCRIPT_NAME .. '###hasy_project_dashboard', true, WINDOW_FLAGS)
+  if not open then state.open = false end
+  if visible then
+    local popup_was_open = any_popup_open()
+    if state.view_set then set_view(state.view_set); state.view_set = nil end
+    local win_w, avail_h = ImGui.GetContentRegionAvail(ctx)
+    state.compact = win_w < COMPACT_W
+    local footer_h = ImGui.GetFrameHeightWithSpacing(ctx)
+    local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+    local body_h = avail_h - footer_h
+
+    if state.compact then
+      draw_compact_top(win_w)
+      local _, rest = ImGui.GetContentRegionAvail(ctx)
+      body_h = rest - footer_h
+      if state.page == 'new' then draw_new_page(win_w, body_h) else draw_browse(win_w, body_h) end
+    else
+      local sw = 176
+      draw_sidebar(sw, body_h)
+      ImGui.SameLine(ctx, 0, sp * 2)
+      local cw = win_w - sw - sp * 2
+      ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 8, 4)
+      if ImGui.BeginChild(ctx, '##content', cw, body_h, ImGui.ChildFlags_AlwaysUseWindowPadding,
+          ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse) then
+        local iw, ih = ImGui.GetContentRegionAvail(ctx)
+        if state.page == 'new' then draw_new_page(iw, ih) else draw_browse(iw, ih) end
+      end
+      ImGui.EndChild(ctx)
+      ImGui.PopStyleVar(ctx)
+    end
+    draw_footer()
+    draw_settings_modal()
+    handle_keys(popup_was_open)
+  end
+  ImGui.End(ctx)
+end
+
+local function frame()
+  local now = r.time_precise()
+  image_loads = 0
+  refresh(now)
+  if not state.open_t or now - state.open_t > 0.5 then
+    state.open_t = now
+    refresh_open_projects()
+  end
+
+  -- Things that open native dialogs or change projects run outside the ImGui frame.
+  if state.want_open_file then state.want_open_file = false; open_file_dialog() end
+  if state.want_browse_folder then state.want_browse_folder = false; browse_folder() end
+  if state.want_create then state.want_create = false; create_project() end
+  if state.pending then
+    local p = state.pending
+    state.pending = nil
+    p.fn(table.unpack(p.args, 1, p.args.n))
+  end
+
+  ImGui.PushFont(ctx, nil, settings.font_size)
+  local n_colors, n_vars = push_theme()
+  draw_main()
+  ImGui.PopStyleVar(ctx, n_vars)
+  ImGui.PopStyleColor(ctx, n_colors)
+  ImGui.PopFont(ctx)
+
+  step_work(0.006)
+  if cache_dirty and (not state.cache_t or now - state.cache_t > 5) then
+    state.cache_t = now
+    cache_dirty = false
+    write_table(CACHE_FILE, cache)
+  end
+end
+
+-- If a frame fails, ReaImGui only reports the window left open, not the
+-- Lua error behind it. Save the real error so it can be reported.
+local ERROR_LOG = DATA_DIR .. '/error.log'
+
+local function report_error(err)
+  local msg = ('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err))
+  local f = io.open(ERROR_LOG, 'w')
+  if f then f:write(os.date('%Y-%m-%d %H:%M:%S'), '\n', msg) f:close() end
+  r.ShowConsoleMsg(msg .. 'Saved to ' .. ERROR_LOG .. '\n')
+end
+
+local function loop()
+  local ok, err = xpcall(frame, debug.traceback)
+  if not ok then
+    report_error(err)
+    return
+  end
+  if state.open then r.defer(loop) end
+end
+
+local function on_exit()
+  save_settings()
+  if cache_dirty then write_table(CACHE_FILE, cache) end
+  if r.set_action_options then r.set_action_options(8) end
+end
+
+-- Running the action again while it's open closes it (toggle).
+if r.set_action_options then r.set_action_options(1 | 4) end
+r.atexit(on_exit)
+r.defer(loop)
