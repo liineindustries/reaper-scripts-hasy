@@ -1,8 +1,9 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.0
+-- @version 0.1.1
 -- @changelog
---   First release.
+--   The Open file and New project buttons now line up.
+--   The window title reads "Hasy Miller Project Dashboard".
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -14,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.0'
+local VERSION = '0.1.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1686,6 +1687,7 @@ local function draw_heading(w)
   local b1, b2 = 'Open file…', '+  New project'
   local bw = button_width(b1) + button_width(b2) + 8
   local fit_buttons = w - bw > 220
+  local x0, y0 = ImGui.GetCursorPos(ctx)
   ImGui.BeginGroup(ctx)
   ImGui.PushFont(ctx, font_bold, fs(1.7))
   ImGui.Text(ctx, t[1])
@@ -1693,11 +1695,17 @@ local function draw_heading(w)
   ImGui.TextColored(ctx, dim_text(0.5), t[2])
   ImGui.EndGroup(ctx)
   if fit_buttons then
-    ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - bw)
-    ImGui.SetCursorPosY(ctx, ImGui.GetCursorPosY(ctx) + 6)
+    -- Place both buttons explicitly, centered on the heading. (SameLine would put the
+    -- second one back at the line's top, so they'd sit at different heights.)
+    local _, gh = ImGui.GetItemRectSize(ctx)
+    local by = y0 + math.max(0, (gh - ImGui.GetFrameHeight(ctx)) / 2)
+    local bx = ImGui.GetCursorStartPos(ctx) + w - bw
+    ImGui.SetCursorPos(ctx, bx, by)
     if ImGui.Button(ctx, b1) then state.want_open_file = true end
-    ImGui.SameLine(ctx)
+    ImGui.SetCursorPos(ctx, bx + button_width(b1) + 8, by)
     if primary_button(b2) then new_form(nil) end
+    ImGui.SetCursorPos(ctx, x0, y0 + math.max(gh, ImGui.GetFrameHeight(ctx)))
+    ImGui.Dummy(ctx, 0, 0)
   end
 end
 
@@ -2042,7 +2050,7 @@ local WINDOW_FLAGS = ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollW
 local function draw_main()
   ImGui.SetNextWindowSize(ctx, 1000, 680, ImGui.Cond_FirstUseEver)
   ImGui.SetNextWindowSizeConstraints(ctx, 300, 360, 1e5, 1e5)
-  local visible, open = ImGui.Begin(ctx, SCRIPT_NAME .. '###hasy_project_dashboard', true, WINDOW_FLAGS)
+  local visible, open = ImGui.Begin(ctx, 'Hasy Miller ' .. SCRIPT_NAME .. '###hasy_project_dashboard', true, WINDOW_FLAGS)
   if not open then state.open = false end
   if visible then
     local popup_was_open = any_popup_open()
