@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="792505bb07f7d6449e4243e10feb8e05a4635e3f">
+<index version="1" name="hasy Scripts" commit="b49e661eefdde14267d389db0cad8646037620ea">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -114,6 +114,25 @@ The window can now be made as narrow as 260 px.]]></changelog>
       <version name="0.1.6" author="Hasy Miller" time="2026-12-05T05:27:10Z">
         <changelog><![CDATA[The preview panel only appears while an audio file is selected; otherwise the list uses the full height.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/a2f5354d2d5815f0a1b0c125221ecbf5ddbc3bff/Media/Hasy_SampleBrowser.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <category name="Project">
+    <reapack name="Hasy_ProjectDashboard.lua" type="script" desc="Project Dashboard - recent projects, pins, templates and new projects in one place">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 A start screen for REAPER. See your recent projects with cover art, tempo, meter and track count, pin the ones you're working on, continue the last one with a click, and start new projects from your templates with a name, tempo and folder.\par}
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 Requires ReaImGui 0.10+. js_ReaScriptAPI (optional) adds a native folder picker.\par}
+}
+]]></description>
+        <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub</link>
+      </metadata>
+      <version name="0.1.0" author="Hasy Miller" time="2026-12-06T23:00:35Z">
+        <changelog><![CDATA[First release.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/b49e661eefdde14267d389db0cad8646037620ea/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
