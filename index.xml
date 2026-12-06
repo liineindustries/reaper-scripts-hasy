@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="b49e661eefdde14267d389db0cad8646037620ea">
+<index version="1" name="hasy Scripts" commit="7286f8e5dc00d82ed23f472ec98c31fc7c00fbe0">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -133,6 +133,11 @@ The window can now be made as narrow as 260 px.]]></changelog>
       <version name="0.1.0" author="Hasy Miller" time="2026-12-06T23:00:35Z">
         <changelog><![CDATA[First release.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/b49e661eefdde14267d389db0cad8646037620ea/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.1.1" author="Hasy Miller" time="2026-12-06T23:11:12Z">
+        <changelog><![CDATA[The Open file and New project buttons now line up.
+The window title reads "Hasy Miller Project Dashboard".]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/7286f8e5dc00d82ed23f472ec98c31fc7c00fbe0/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
