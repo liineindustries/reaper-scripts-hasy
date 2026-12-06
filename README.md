@@ -192,7 +192,7 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | ⏯️ **Pick up where you left off** | The project you had open last sits at the top, with a **Continue** button. |
 | 🕘 **Recent projects** | Read straight from REAPER's recent list. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. |
 | 📌 **Pinned** | Pin the projects you're working on so they never drop off the recent list. |
-| 🖼️ **Cover art** | Put a `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder, or pick any image. Without one, each project gets its own generated cover. |
+| 🖼️ **Cover art** | Click a project's cover (or **Add cover image…**) to pick a PNG or JPG, or drag an image from Finder/Explorer onto the cover or the project's row. A `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder is used automatically. Projects without art get a plain grey cover. |
 | 🔎 **Details** | Tracks (with their colors and folders), tempo, time signature, sample rate, length, item count, project notes and file size. |
 | 🧩 **Templates** | Browse your project templates and start a new project from one. |
 | ➕ **New project** | Name, starting template, tempo, time signature and folder. It's saved right away as `Folder/Name/Name.rpp`. |
@@ -211,7 +211,8 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | Action | Result |
 | --- | --- |
 | **Double-click** / `Enter` | Open the project (or start a new project from the template) |
-| **Right-click** a project | Open in new tab, pin, show in Finder/Explorer, copy path, set cover image, remove from list |
+| **Right-click** a project | Open in new tab, pin, show in Finder/Explorer, copy path, choose or remove the cover image, remove from list |
+| **Drop an image** on a project | Use it as the cover |
 | `↑` `↓` | Select the previous / next project |
 | `Tab` / `Shift+Tab` | Next / previous view (Recent, Pinned, Templates) |
 | `Cmd/Ctrl+F` | Search |

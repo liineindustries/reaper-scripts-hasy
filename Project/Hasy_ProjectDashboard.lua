@@ -1,9 +1,9 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.1
+-- @version 0.1.2
 -- @changelog
---   The Open file and New project buttons now line up.
---   The window title reads "Hasy Miller Project Dashboard".
+--   Add your own cover art: click the cover, use "Add cover image…", or drop a PNG/JPG on a project.
+--   Projects without cover art show a plain grey cover with an icon instead of generated artwork.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -15,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.1'
+local VERSION = '0.1.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -118,7 +118,7 @@ local function save_settings() write_table(SETTINGS_FILE, settings) end
 local lib = read_table(LIB_FILE) or {}
 lib.pins = lib.pins or {}     -- paths, in the order you pinned them
 lib.hidden = lib.hidden or {} -- [path] = save time when removed from the list (comes back once saved again)
-lib.covers = lib.covers or {} -- [path] = image path, or false for the generated cover
+lib.covers = lib.covers or {} -- [path] = your image, or false to ignore the image in the project folder
 local function save_lib() write_table(LIB_FILE, lib) end
 
 -- Facts read from each .rpp file, so the list fills in instantly next time.
@@ -161,12 +161,6 @@ local function reveal_in_file_manager(path, is_file)
   elseif IS_MAC then os.execute('open "' .. dir .. '"')
   elseif IS_WIN then os.execute('explorer "' .. dir .. '"')
   else os.execute('xdg-open "' .. dir .. '" &') end
-end
-
-local function hash(s)
-  local h = 2166136261
-  for i = 1, #s do h = ((h ~ s:byte(i)) * 16777619) & 0xFFFFFFFF end
-  return h
 end
 
 local function fmt_age(ts)
@@ -576,11 +570,6 @@ end
 
 local function dim_text(a) return with_alpha(settings.col_text, a or 0.45) end
 
-local function hsv(h, s, v, a)
-  local cr, cg, cb = ImGui.ColorConvertHSVtoRGB(h % 1, s, v)
-  return ImGui.ColorConvertDouble4ToU32(cr, cg, cb, a or 1)
-end
-
 local function push_theme()
   local s = settings
   local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
@@ -789,133 +778,81 @@ end
 ------------------------------------------------------------------------
 -- Cover art
 ------------------------------------------------------------------------
--- Greedy word wrap, returns lines that fit `w` in the current font.
-local function wrap_lines(text, w, max_lines)
-  local lines, cur = {}, ''
-  for word in text:gmatch('%S+') do
-    local try = cur == '' and word or (cur .. ' ' .. word)
-    if cur ~= '' and ImGui.CalcTextSize(ctx, try) > w then
-      lines[#lines + 1] = cur
-      cur = word
-    else
-      cur = try
-    end
+local function icon_wave(dl, cx, cy, s, col)
+  local hs = { 0.35, 0.7, 1.0, 0.55, 0.8, 0.4 }
+  local bw = s / (#hs * 2 - 1)
+  local x = cx - s / 2
+  for i, hh in ipairs(hs) do
+    local bx = x + (i - 1) * bw * 2
+    local half = s * 0.5 * hh
+    ImGui.DrawList_AddRectFilled(dl, bx, cy - half, bx + bw, cy + half, col, bw / 2)
   end
-  if cur ~= '' then lines[#lines + 1] = cur end
-  if max_lines and #lines > max_lines then
-    local keep = {}
-    for i = 1, max_lines do keep[i] = lines[i] end
-    keep[max_lines] = fit_text(keep[max_lines] .. ' ' .. lines[max_lines + 1], w)
-    lines = keep
-  end
-  return lines
 end
 
--- A cover made from the project name: same name, same picture.
-local function draw_generated_cover(dl, x1, y1, x2, y2, e)
-  local w, h = x2 - x1, y2 - y1
-  local seed = hash(e.name)
-  local function rnd()
-    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
-    return seed / 0x7FFFFFFF
-  end
-  local hue = rnd()
-  local style = math.floor(rnd() * 4)
-
-  if e.template then
-    local base = lighten(settings.col_frame, 0.04)
-    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, base)
-    icon_template(dl, x1 + w / 2, y1 + h / 2, math.min(w, h) * 0.5, dim_text(0.45))
-    return
-  end
-
-  local top, bottom = hsv(hue, 0.55, 0.32), hsv(hue + 0.08, 0.7, 0.12)
-  ImGui.DrawList_AddRectFilledMultiColor(dl, x1, y1, x2, y2, top, top, bottom, bottom)
-  ImGui.DrawList_PushClipRect(dl, x1, y1, x2, y2, true)
-  if style == 0 then -- sun over a horizon
-    local cx, cy = x1 + w * (0.3 + rnd() * 0.4), y1 + h * (0.32 + rnd() * 0.15)
-    ImGui.DrawList_AddCircleFilled(dl, cx, cy, w * 0.26, hsv(hue + 0.5, 0.25, 0.95, 0.10), 48)
-    ImGui.DrawList_AddCircleFilled(dl, cx, cy, w * 0.17, hsv(hue + 0.55, 0.5, 0.92, 0.95), 48)
-    local hy = y1 + h * 0.62
-    ImGui.DrawList_AddRectFilledMultiColor(dl, x1, hy, x2, y2,
-      hsv(hue, 0.6, 0.18, 1), hsv(hue, 0.6, 0.18, 1), hsv(hue, 0.6, 0.08, 1), hsv(hue, 0.6, 0.08, 1))
-    for i = 1, 4 do
-      local ly = hy + (y2 - hy) * (i / 5) ^ 1.5
-      ImGui.DrawList_AddLine(dl, x1, ly, x2, ly, hsv(hue + 0.55, 0.4, 0.9, 0.12), 1)
-    end
-  elseif style == 1 then -- track lanes, like an arrange view
-    local lanes = 5 + math.floor(rnd() * 4)
-    local lh = h / (lanes + 1)
-    local track_list = info[e.path] and info[e.path].track_list
-    for i = 1, lanes do
-      local ly = y1 + lh * (i - 0.5)
-      local x = x1 + w * rnd() * 0.25
-      local tr = track_list and track_list[i]
-      local col = (tr and tr.col) and with_alpha(tr.col, 0.85) or hsv(hue + rnd() * 0.25, 0.45, 0.85, 0.85)
-      while x < x2 do
-        local len = w * (0.15 + rnd() * 0.4)
-        ImGui.DrawList_AddRectFilled(dl, x, ly + lh * 0.12, math.min(x2, x + len), ly + lh * 0.82, col, 2)
-        x = x + len + w * (0.03 + rnd() * 0.12)
-      end
-    end
-  elseif style == 2 then -- rings from a corner
-    local cx = rnd() < 0.5 and x1 or x2
-    local cy = y1 + h * (0.7 + rnd() * 0.3)
-    local col = hsv(hue + 0.45, 0.35, 0.95, 0.5)
-    for i = 1, 14 do
-      ImGui.DrawList_AddCircle(dl, cx, cy, w * 0.09 * i, col, 64, 1.2 + (i % 3) * 0.4)
-    end
-  else -- a waveform
-    local cy = y1 + h * 0.45
-    local col = hsv(hue + 0.5, 0.35, 0.95, 0.9)
-    local n = 34
-    local bw = w / n
-    local f1, f2 = 2 + rnd() * 4, 5 + rnd() * 9
-    for i = 0, n - 1 do
-      local x = x1 + i * bw
-      local amp = (0.25 + 0.75 * math.abs(math.sin(i / n * f1 * math.pi)) * (0.6 + 0.4 * math.sin(i * f2)))
-      local hh = h * 0.28 * amp
-      ImGui.DrawList_AddRectFilled(dl, x + bw * 0.2, cy - hh, x + bw * 0.8, cy + hh, col, bw * 0.3)
-    end
-  end
-  ImGui.DrawList_PopClipRect(dl)
-end
-
--- Draws the cover in the box; big covers get the project name printed on them.
-local function draw_cover(dl, x1, y1, size, e, with_label)
+-- Your image if there is one, otherwise a plain grey square with an icon.
+local function draw_cover(dl, x1, y1, size, e)
   local x2, y2 = x1 + size, y1 + size
+  local rounding = size > 60 and 6 or 4
   local img = cover_image(e)
   if img then
     local iw, ih = ImGui.Image_GetSize(img)
     local u0, v0, u1, v1 = 0, 0, 1, 1
     if iw > ih then local d = (1 - ih / iw) / 2; u0, u1 = d, 1 - d
     elseif ih > iw then local d = (1 - iw / ih) / 2; v0, v1 = d, 1 - d end
-    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, size > 60 and 6 or 4)
+    ImGui.DrawList_AddImageRounded(dl, img, x1, y1, x2, y2, u0, v0, u1, v1, 0xFFFFFFFF, rounding)
     return
   end
-  draw_generated_cover(dl, x1, y1, x2, y2, e)
-  if with_label and not e.template and size >= 64 then
-    local fsz = math.max(9, math.min(20, size * 0.085))
-    ImGui.PushFont(ctx, font_bold, fsz)
-    local pad = size * 0.09
-    local lines = wrap_lines(e.name:upper(), size - pad * 2, 3)
-    local lh = ImGui.GetTextLineHeight(ctx)
-    local y = y2 - pad - lh * #lines
-    for _, l in ipairs(lines) do
-      ImGui.DrawList_AddText(dl, x1 + pad + 1, y + 1, 0x00000099, l)
-      ImGui.DrawList_AddText(dl, x1 + pad, y, 0xFFFFFFF2, l)
-      y = y + lh
-    end
-    ImGui.PopFont(ctx)
-  end
-  ImGui.DrawList_AddRect(dl, x1, y1, x2, y2, 0xFFFFFF14, 0, 0, 1)
+  ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y2, lighten(settings.col_frame, 0.03), rounding)
+  local cx, cy, s, col = x1 + size / 2, y1 + size / 2, size * 0.36, dim_text(0.35)
+  if e.template then icon_template(dl, cx, cy, s, col) else icon_wave(dl, cx, cy, s, col) end
 end
 
--- A cover as a layout item.
-local function cover_item(e, size, with_label)
+local function set_cover(e, path)
+  lib.covers[e.path] = path
+  images[path] = nil -- reload, in case the file changed
+  save_lib()
+  toast('New cover for ' .. e.name)
+end
+
+-- Dropping an image file from Finder/Explorer onto the last item sets it as the cover.
+local function accept_cover_drop(e)
+  if not ImGui.BeginDragDropTarget(ctx) then return end
+  local rv, count = ImGui.AcceptDragDropPayloadFiles(ctx)
+  if rv then
+    for i = 0, count - 1 do
+      local _, fn = ImGui.GetDragDropPayloadFile(ctx, i)
+      local ext = fn and fn:lower():match('%.(%w+)$')
+      if ext and IMAGE_EXT[ext] then set_cover(e, fn) break end
+    end
+  end
+  ImGui.EndDragDropTarget(ctx)
+end
+
+-- A cover as a layout item. With `editable`, click it to choose an image or drop one on it.
+local function cover_item(e, size, editable)
   local x, y = ImGui.GetCursorScreenPos(ctx)
-  ImGui.Dummy(ctx, size, size)
-  if ImGui.IsItemVisible(ctx) then draw_cover(ImGui.GetWindowDrawList(ctx), x, y, size, e, with_label) end
+  local clicked = false
+  if editable then
+    clicked = ImGui.InvisibleButton(ctx, '##cover', size, size)
+  else
+    ImGui.Dummy(ctx, size, size)
+  end
+  local hovered = ImGui.IsItemHovered(ctx)
+  if ImGui.IsItemVisible(ctx) then
+    local dl = ImGui.GetWindowDrawList(ctx)
+    draw_cover(dl, x, y, size, e)
+    if editable and hovered then
+      ImGui.DrawList_AddRect(dl, x, y, x + size, y + size, with_alpha(settings.col_accent, 0.8), size > 60 and 6 or 4, 0, 1.5)
+    end
+  end
+  if editable then
+    if hovered then
+      ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_Hand)
+      ImGui.SetTooltip(ctx, 'Click to choose a cover image, or drop one here')
+    end
+    accept_cover_drop(e)
+  end
+  return clicked
 end
 
 ------------------------------------------------------------------------
@@ -1007,11 +944,7 @@ end
 
 local function choose_cover(e)
   local ok, path = r.GetUserFileNameForRead(e.dir, 'Choose a cover image for ' .. e.name, '*.png;*.jpg;*.jpeg')
-  if ok and path and path ~= '' then
-    lib.covers[e.path] = path
-    images[path] = nil
-    save_lib()
-  end
+  if ok and path and path ~= '' then set_cover(e, path) end
 end
 
 ------------------------------------------------------------------------
@@ -1244,11 +1177,16 @@ local function draw_context_menu(e)
   if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
   if ImGui.MenuItem(ctx, 'Copy path') then ImGui.SetClipboardText(ctx, e.path) end
   ImGui.Separator(ctx)
-  if ImGui.MenuItem(ctx, 'Set cover image…') then later(choose_cover, e) end
-  if lib.covers[e.path] ~= nil then
-    if ImGui.MenuItem(ctx, 'Use automatic cover') then lib.covers[e.path] = nil; save_lib() end
+  if ImGui.MenuItem(ctx, 'Choose cover image…') then later(choose_cover, e) end
+  local c = lib.covers[e.path]
+  if type(c) == 'string' then
+    if ImGui.MenuItem(ctx, 'Remove cover image') then lib.covers[e.path] = nil; save_lib() end
+  elseif c == false then
+    if folder_cover[e.path] and ImGui.MenuItem(ctx, 'Use the image in the project folder') then
+      lib.covers[e.path] = nil; save_lib()
+    end
   elseif folder_cover[e.path] then
-    if ImGui.MenuItem(ctx, 'Use generated cover') then lib.covers[e.path] = false; save_lib() end
+    if ImGui.MenuItem(ctx, 'Don\'t use the image in the project folder') then lib.covers[e.path] = false; save_lib() end
   end
   if not e.template and view() == 'recent' then
     ImGui.Separator(ctx)
@@ -1275,6 +1213,7 @@ local function draw_row(e, i, selected)
     ImGui.SelectableFlags_AllowDoubleClick | ImGui.SelectableFlags_AllowOverlap, 0, row_h)
   local hovered = ImGui.IsItemHovered(ctx)
   if pressed then state.sel[view()] = e.path end
+  accept_cover_drop(e)
   if hovered and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then activate(e) end
   draw_context_menu(e)
   if state.scroll_to_sel and selected then
@@ -1292,7 +1231,7 @@ local function draw_row(e, i, selected)
   local gone = missing[e.path]
 
   local th = row_h - 12
-  draw_cover(dl, x1 + 10, y1 + 6, th, e, false)
+  draw_cover(dl, x1 + 10, y1 + 6, th, e)
   local tx = x1 + 10 + th + 12
 
   -- right side: age + badges
@@ -1396,7 +1335,7 @@ local function draw_details(e, w, compact)
   if compact then
     -- cover beside the name, everything else below
     local size = 76
-    cover_item(e, size, false)
+    if cover_item(e, size, true) then later(choose_cover, e) end
     ImGui.SameLine(ctx, 0, 12)
     ImGui.BeginGroup(ctx)
     eyebrow(e.template and 'Template' or 'Selected project')
@@ -1409,16 +1348,23 @@ local function draw_details(e, w, compact)
     ImGui.EndGroup(ctx)
   else
     eyebrow(e.template and 'Selected template' or 'Selected project')
-    cover_item(e, math.min(w, 240), true)
-    local cap
-    if lib.covers[e.path] then cap = 'Cover · your image'
-    elseif lib.covers[e.path] == nil and folder_cover[e.path] then cap = 'Cover · ' .. basename(folder_cover[e.path])
-    elseif not e.template then cap = 'Generated cover · right-click to set an image' end
-    if cap then
-      ImGui.PushFont(ctx, nil, fs(0.76))
-      ImGui.TextColored(ctx, dim_text(0.4), fit_text(cap, w))
-      ImGui.PopFont(ctx)
+    if cover_item(e, math.min(w, 240), true) then later(choose_cover, e) end
+    local c = lib.covers[e.path]
+    local custom = type(c) == 'string'
+    local from_folder = c == nil and folder_cover[e.path]
+    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushStyleVar(ctx, ImGui.StyleVar_FramePadding, 4, 1)
+    if link_button(custom and 'Change cover…' or 'Add cover image…') then later(choose_cover, e) end
+    if custom then
+      ImGui.SameLine(ctx, 0, 2)
+      if link_button('Remove') then lib.covers[e.path] = nil; save_lib() end
+    elseif from_folder then
+      ImGui.SameLine(ctx, 0, 6)
+      ImGui.AlignTextToFramePadding(ctx)
+      ImGui.TextColored(ctx, dim_text(0.35), fit_text('from ' .. basename(folder_cover[e.path]), math.max(20, w - 140)))
     end
+    ImGui.PopStyleVar(ctx)
+    ImGui.PopFont(ctx)
     ImGui.PushFont(ctx, font_bold, fs(1.2))
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
     ImGui.Text(ctx, e.name)
@@ -1542,7 +1488,7 @@ local function draw_resume(w)
     local btn = 'Continue  →'
     local bw = button_width(btn)
     local show_btn = inner - cover - bw - 24 > 120
-    cover_item(e, cover, not narrow)
+    cover_item(e, cover)
     if ImGui.IsItemHovered(ctx) and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then later(open_project, e.path) end
     ImGui.SameLine(ctx, 0, 14)
     ImGui.BeginGroup(ctx)
