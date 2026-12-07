@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="e1c85d555a8a80bcce18e0a78fc9dc71b6618655">
+<index version="1" name="hasy Scripts" commit="ef058be5a4950740346bcce25eaab8dc0b8ac4ca">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -105,6 +105,11 @@ When a window can't be found, capture_log.txt lists REAPER's windows to show why
 If the plugin view's position still doesn't make sense, the whole window content is captured instead of failing.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/c1eff1ab6a63bd0d21a73a7925c2f388c89d1665/FX/Hasy_PluginPicker.lua</source>
       </version>
+      <version name="0.3.4" author="Hasy Miller" time="2026-12-07T13:41:20Z">
+        <changelog><![CDATA[New default colors: accent #00B8EB, background #101112.
+Colors you already set in the settings are kept.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/ef058be5a4950740346bcce25eaab8dc0b8ac4ca/FX/Hasy_PluginPicker.lua</source>
+      </version>
     </reapack>
   </category>
   <category name="Media">
@@ -162,6 +167,11 @@ The window can now be made as narrow as 260 px.]]></changelog>
       <version name="0.1.8" author="Hasy Miller" time="2026-12-07T01:03:37Z">
         <changelog><![CDATA[Fixed a possible "Calling End() too many times" error when the window opens or is docked.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/76d2a73230966a0757ffc9cc050dcbbbcd21010d/Media/Hasy_SampleBrowser.lua</source>
+      </version>
+      <version name="0.1.9" author="Hasy Miller" time="2026-12-07T13:41:20Z">
+        <changelog><![CDATA[New default colors: accent #00B8EB, background #101112.
+Colors you already set in the settings are kept.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/ef058be5a4950740346bcce25eaab8dc0b8ac4ca/Media/Hasy_SampleBrowser.lua</source>
       </version>
     </reapack>
   </category>
@@ -228,6 +238,11 @@ order isn't reliable, so the dashboard notes when projects are open and
 falls back to when each was last saved. Open projects come first.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/6c69d9c9a6ce3606caaa09c7eda0e9edc50a6548/Project/Hasy_ProjectDashboard.lua</source>
       </version>
+      <version name="0.2.3" author="Hasy Miller" time="2026-12-07T13:41:20Z">
+        <changelog><![CDATA[New default colors: accent #00B8EB, background #101112.
+Colors you already set in the settings are kept.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/ef058be5a4950740346bcce25eaab8dc0b8ac4ca/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
     </reapack>
   </category>
   <category name="Track">
@@ -246,6 +261,11 @@ falls back to when each was last saved. Open projects come first.]]></changelog>
       <version name="0.1.0" author="Hasy Miller" time="2026-12-07T13:32:30Z">
         <changelog><![CDATA[First release.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/e1c85d555a8a80bcce18e0a78fc9dc71b6618655/Track/Hasy_TrackTemplates.lua</source>
+      </version>
+      <version name="0.1.1" author="Hasy Miller" time="2026-12-07T13:41:20Z">
+        <changelog><![CDATA[New default colors: accent #00B8EB, background #101112.
+Colors you already set in the settings are kept.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/ef058be5a4950740346bcce25eaab8dc0b8ac4ca/Track/Hasy_TrackTemplates.lua</source>
       </version>
     </reapack>
   </category>
