@@ -1,9 +1,9 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.2
+-- @version 0.1.3
 -- @changelog
---   Add your own cover art: click the cover, use "Add cover image…", or drop a PNG/JPG on a project.
---   Projects without cover art show a plain grey cover with an icon instead of generated artwork.
+--   New "Hide missing" button hides projects whose file can't be found.
+--   The Recent page heading now reads "My Studio".
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -15,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.2'
+local VERSION = '0.1.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -106,6 +106,7 @@ local DEFAULT_SETTINGS = {
   view = 'recent',         -- 'recent' | 'pinned' | 'templates'
   inspector_w = 270,
   project_folder = nil,    -- where new projects go (nil: REAPER's default project path)
+  hide_missing = false,    -- hide projects whose file is gone
 }
 for k, v in pairs(DEFAULT_COLORS) do DEFAULT_SETTINGS[k] = v end
 
@@ -708,6 +709,19 @@ local function segmented_width(options)
   return w + 2 * (#options - 1)
 end
 
+-- A button that looks lit while `on`. Returns true when clicked.
+local function toggle_button(label, on, tip)
+  if on then
+    ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.24))
+    ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, with_alpha(settings.col_accent, 0.34))
+    ImGui.PushStyleColor(ctx, ImGui.Col_Text, lighten(settings.col_accent, 0.35))
+  end
+  local pressed = ImGui.Button(ctx, label)
+  if on then ImGui.PopStyleColor(ctx, 3) end
+  if tip and ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, tip) end
+  return pressed
+end
+
 ------------------------------------------------------------------------
 -- Icons (drawn, so they look the same with any font)
 ------------------------------------------------------------------------
@@ -1087,9 +1101,19 @@ local function build_list()
       if not is_hidden(p) then src[#src + 1] = entry_for(p) end
     end
   end
+  -- Check every file (not just the visible rows) so missing ones can be counted and hidden.
+  local n_missing = 0
+  if v ~= 'templates' then
+    for _, e in ipairs(src) do
+      want_info(e.path)
+      if missing[e.path] then n_missing = n_missing + 1 end
+    end
+  end
+  state.n_missing = n_missing
+  local hide = settings.hide_missing and v ~= 'templates'
   local list = {}
   for i, e in ipairs(src) do
-    if matches(e, words) then
+    if matches(e, words) and not (hide and missing[e.path]) then
       e._order = i
       list[#list + 1] = e
     end
@@ -1286,6 +1310,8 @@ local function draw_list(w, h)
     ImGui.Dummy(ctx, 0, 24)
     local msg
     if state.query ~= '' then msg = 'Nothing matches "' .. state.query .. '".'
+    elseif settings.hide_missing and (state.n_missing or 0) > 0 and view() ~= 'templates' then
+      msg = 'Every project here has a missing file, and those are hidden.\nTurn off "Hide missing" to see them.'
     elseif view() == 'pinned' then msg = 'Nothing pinned yet.\nRight-click a project, or use Pin in its details, to keep it here.'
     elseif view() == 'templates' then
       msg = 'No project templates yet.\nIn REAPER: File > Project templates > Save project as template…'
@@ -1625,7 +1651,7 @@ end
 
 local function draw_heading(w)
   local titles = {
-    recent = { 'Your studio', 'Pick up where you left off.' },
+    recent = { 'My Studio', 'Pick up where you left off.' },
     pinned = { 'Pinned', 'The projects you keep coming back to.' },
     templates = { 'Templates', 'Start something new from a template.' },
   }
@@ -1696,22 +1722,38 @@ local function draw_browse(w, h)
   local search_w = math.min(220, math.max(120, w * 0.3))
   local sort_w = (view() ~= 'templates') and segmented_width(sorts) or 0
   local title_w = ImGui.CalcTextSize(ctx, section)
-  if title_w + sort_w + search_w + sp * 3 <= w then
+  -- "Hide missing" only shows up when some project files are gone (or while it's on).
+  local show_miss = view() ~= 'templates' and ((state.n_missing or 0) > 0 or settings.hide_missing)
+  local miss_label = ('Hide missing (%d)##hidemissing'):format(state.n_missing or 0)
+  local miss_w = show_miss and (button_width(miss_label:match('^(.-)##')) + sp) or 0
+  local function miss_button()
+    local tip = settings.hide_missing and 'Hidden: projects whose file can\'t be found. Click to show them.'
+      or 'Hide projects whose file can\'t be found'
+    if toggle_button(miss_label, settings.hide_missing, tip) then
+      settings.hide_missing = not settings.hide_missing
+      save_settings()
+    end
+  end
+  local function sort_buttons()
+    local s = segmented('sort', sorts, settings.sort)
+    if s ~= settings.sort then settings.sort = s; save_settings() end
+  end
+  if title_w + miss_w + sort_w + search_w + sp * 3 <= w then
     ImGui.PushFont(ctx, font_bold, fs(0.95))
     ImGui.Text(ctx, section)
     ImGui.PopFont(ctx)
-    ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - search_w - (sort_w > 0 and (sort_w + sp) or 0))
-    if sort_w > 0 then
-      local s = segmented('sort', sorts, settings.sort)
-      if s ~= settings.sort then settings.sort = s; save_settings() end
-      ImGui.SameLine(ctx)
-    end
+    ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - search_w - (sort_w > 0 and (sort_w + sp) or 0) - miss_w)
+    if show_miss then miss_button(); ImGui.SameLine(ctx) end
+    if sort_w > 0 then sort_buttons(); ImGui.SameLine(ctx) end
     draw_search(search_w)
   else
     draw_search(w)
-    if sort_w > 0 then
-      local s = segmented('sort', sorts, settings.sort)
-      if s ~= settings.sort then settings.sort = s; save_settings() end
+    if sort_w > 0 then sort_buttons() end
+    if show_miss then
+      if sort_w > 0 then
+        if sort_w + miss_w + sp <= w then ImGui.SameLine(ctx) end
+      end
+      miss_button()
     end
   end
   if settings.sort == 'saved' and view() ~= 'templates' then

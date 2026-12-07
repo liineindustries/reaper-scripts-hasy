@@ -190,7 +190,7 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | | |
 | --- | --- |
 | ⏯️ **Pick up where you left off** | The project you had open last sits at the top, with a **Continue** button. |
-| 🕘 **Recent projects** | Read straight from REAPER's recent list. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. |
+| 🕘 **Recent projects** | Read straight from REAPER's recent list. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. Projects whose file is gone can be hidden with **Hide missing**. |
 | 📌 **Pinned** | Pin the projects you're working on so they never drop off the recent list. |
 | 🖼️ **Cover art** | Click a project's cover (or **Add cover image…**) to pick a PNG or JPG, or drag an image from Finder/Explorer onto the cover or the project's row. A `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder is used automatically. Projects without art get a plain grey cover. |
 | 🔎 **Details** | Tracks (with their colors and folders), tempo, time signature, sample rate, length, item count, project notes and file size. |
