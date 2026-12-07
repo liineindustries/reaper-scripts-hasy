@@ -35,6 +35,7 @@ To get updates later, run **Extensions → ReaPack → Synchronize packages**.
 | 🎛️ | [**Plugin Picker**](#plugin-picker) | FX | A fast, visual plugin browser with screenshots, groups and drag & drop |
 | 🎧 | [**Sample Browser**](#sample-browser) | Media | A tidy sample library with a folder tree, search, waveform preview and drag & drop |
 | 🗂️ | [**Project Dashboard**](#project-dashboard) | Project | A start screen with your recent projects, pins, templates and a quick new-project form |
+| 🧩 | [**Track Templates**](#track-templates) | Track | A searchable list of your track templates: insert one, or apply it to the selected tracks |
 
 ---
 
@@ -241,6 +242,39 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 ```
 
 Removing a project from the list doesn't touch the file. It comes back on its own once you save it again.
+
+---
+
+<a id="track-templates"></a>
+
+## 🧩 Track Templates
+
+Find a track template by typing a few letters and add it with a double-click.
+Templates in subfolders of your `TrackTemplates` folder are listed under the folder's name.
+
+### 🚀 Getting started
+
+1. Install **Hasy_TrackTemplates** with ReaPack (see [Install](#install)).
+2. In **Actions**, find **Script: Hasy_TrackTemplates.lua** and give it a shortcut.
+   Pressing the shortcut again closes the window.
+
+### 🖱️ Mouse & keyboard
+
+| Action | Result |
+| --- | --- |
+| **Double-click** / `Enter` | Insert the template below the selected track |
+| **Opt/Alt + double-click** / `Opt/Alt+Enter` | Apply it to the selected tracks: their FX, settings and name are replaced, their items, sends to them and folder position are kept |
+| **Shift** + either of the above | Do it and keep the window open |
+| **Right-click** a template | Insert, apply, or show the file in Finder/Explorer |
+| `↑` `↓` | Select the previous / next template |
+| `Esc` | Clear the search, or close the window |
+
+The window stays open when it's docked. Applying uses the first track of a multi-track template.
+
+### 📋 Requirements
+
+- **REAPER 7**
+- **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
 
 ---
 
