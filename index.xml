@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="95036b6df29324ca785a646de55cef47d0f3ad2e">
+<index version="1" name="hasy Scripts" commit="07829339610bdb326ca54775db57596dd9cf0162">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -143,6 +143,11 @@ The window title reads "Hasy Miller Project Dashboard".]]></changelog>
         <changelog><![CDATA[Add your own cover art: click the cover, use "Add cover image…", or drop a PNG/JPG on a project.
 Projects without cover art show a plain grey cover with an icon instead of generated artwork.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/95036b6df29324ca785a646de55cef47d0f3ad2e/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.1.3" author="Hasy Miller" time="2026-12-07T00:07:37Z">
+        <changelog><![CDATA[New "Hide missing" button hides projects whose file can't be found.
+The Recent page heading now reads "My Studio".]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/07829339610bdb326ca54775db57596dd9cf0162/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
