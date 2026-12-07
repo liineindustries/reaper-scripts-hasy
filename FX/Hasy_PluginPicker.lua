@@ -1,8 +1,10 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.9
+-- @version 0.3.0
 -- @changelog
---   Fixed: the picker could fail to open with "Calling End() too many times".
+--   The Edit groups button now sits next to Add Plugin.
+--   Group tabs use a set number of rows (Settings > Group tab rows); the rest go in a "more" list you can filter.
+--   The selected group always keeps a visible tab.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.9'
+local VERSION = '0.3.0'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -116,6 +118,7 @@ local DEFAULT_SETTINGS = {
   tile_spacing = 14,
   image_aspect = 0.68,   -- image height / tile width
   label_lines = 3,
+  tab_rows = 2,           -- rows of group tabs; groups that don't fit go in the "more" list
   image_style = 'blur',  -- 'blur': whole image centered over a blurred copy; 'fill': crop to fill
   show_type_badge = true,
   show_group_pill = true, -- small pill with the plugin's group (no pill = not grouped yet)
@@ -1337,6 +1340,7 @@ end
 local function draw_header()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local add_w = button_width('Add Plugin')
+  local edit_w = button_width('Edit')
   local avail = ImGui.GetContentRegionAvail(ctx)
 
   -- keep keyboard focus in the search box
@@ -1345,7 +1349,7 @@ local function draw_header()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
   if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
 
-  ImGui.SetNextItemWidth(ctx, avail - add_w - sp)
+  ImGui.SetNextItemWidth(ctx, avail - add_w - edit_w - sp * 2)
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_FrameBorderSize, 1.5)
   ImGui.PushStyleColor(ctx, ImGui.Col_Border, settings.col_accent)
   local changed
@@ -1357,6 +1361,9 @@ local function draw_header()
 
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, 'Edit##groups') then state.open_groups = true end
+  ImGui.SetItemTooltip(ctx, 'Edit groups: add, rename, reorder, delete')
 end
 
 local function tab_button(label, selected, id)
@@ -1412,68 +1419,150 @@ local function handle_group_tab_drag(sp)
   if target then move_group(g, target, after) end
 end
 
-local function draw_tabs()
-  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
-  local start_x, start_y = ImGui.GetCursorPos(ctx)
-  local avail = ImGui.GetContentRegionAvail(ctx)
-  local edit_w = button_width('Edit')
-
-  -- "Edit" sits at the right end of the first row
-  ImGui.SetCursorPos(ctx, start_x + avail - edit_w, start_y)
-  if ImGui.Button(ctx, 'Edit##groups') then state.open_groups = true end
-  ImGui.SetItemTooltip(ctx, 'Edit groups')
-  ImGui.SetCursorPos(ctx, start_x, start_y)
-
-  local right_edge = start_x + avail - edit_w - sp
-  local entries = { { label = 'All', group = nil } }
-  for _, g in ipairs(lib.groups) do entries[#entries + 1] = { label = g, group = g } end
-
-  state.tab_rects = {}
-  local line_x = start_x
-  for i, e in ipairs(entries) do
-    local w = button_width(e.label)
-    if i > 1 then
-      if line_x + sp + w <= right_edge then
-        ImGui.SameLine(ctx)
-        line_x = line_x + sp + w
-      else
-        right_edge = start_x + avail -- later rows can use the full width
-        line_x = start_x + w
-      end
+-- Lays out the tab entries in at most `rows` rows of width `avail`.
+-- Returns the rows (lists of entries) and the entries that didn't fit.
+local function pack_tabs(entries, avail, rows, sp, reserve)
+  local out, rest = { {} }, {}
+  local x = 0
+  for _, e in ipairs(entries) do
+    if #rest > 0 then
+      rest[#rest + 1] = e
     else
-      line_x = start_x + w
-    end
-    local pressed = tab_button(e.label, state.tab == e.group, 'tab' .. i)
-    -- drag a group tab to reorder the groups
-    if e.group and not state.group_drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, 0) then
-      state.group_drag = e.group
-    end
-    if pressed and not state.group_drag then
-      state.tab = e.group
-      state.sel = 1
-    end
-    -- drop a tile on a group tab to add it to that group
-    if e.group then
-      local x1, y1 = ImGui.GetItemRectMin(ctx)
-      local x2, y2 = ImGui.GetItemRectMax(ctx)
-      state.tab_rects[#state.tab_rects + 1] = { e.group, x1, y1, x2, y2 }
-      -- plain drag (handled by handle_track_drag): highlight the tab under the mouse
-      if state.track_drag then
-        local mx, my = ImGui.GetMousePos(ctx)
-        if mx >= x1 and mx <= x2 and my >= y1 and my <= y2 then
-          local col = has_group(state.track_drag, e.group) and REMOVE_COLOR or settings.col_accent
-          ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, col, 6, 0, 2)
-        end
-      end
-      -- Cmd/Ctrl+drag (ImGui drag and drop)
-      if ImGui.BeginDragDropTarget(ctx) then
-        local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
-        local p = rv and lib_index[payload]
-        if p then toggle_plugin_group(p, e.group) end
-        ImGui.EndDragDropTarget(ctx)
+      local row = out[#out]
+      local limit = avail - ((#out == rows) and reserve or 0)
+      local need = (#row > 0 and sp or 0) + e.w
+      if x + need <= limit or #row == 0 and #out < rows then
+        row[#row + 1] = e
+        x = x + need
+      elseif #out < rows then
+        out[#out + 1] = { e }
+        x = e.w
+      else
+        rest[#rest + 1] = e
       end
     end
   end
+  return out, rest
+end
+
+local function select_tab(g)
+  state.tab = g
+  state.sel = 1
+end
+
+-- "N more" list: every group that didn't fit, with a filter box
+local function draw_more_popup(hidden)
+  if not ImGui.BeginPopup(ctx, '##moregroups') then return end
+  if ImGui.IsWindowAppearing(ctx) then
+    state.more_query = ''
+    ImGui.SetKeyboardFocusHere(ctx)
+  end
+  ImGui.SetNextItemWidth(ctx, 240)
+  local _
+  _, state.more_query = ImGui.InputTextWithHint(ctx, '##morefilter', 'Filter groups...', state.more_query or '')
+  local q = (state.more_query or ''):lower()
+  local shown = {}
+  for _, e in ipairs(hidden) do
+    if q == '' or e.group:lower():find(q, 1, true) then shown[#shown + 1] = e end
+  end
+  local row_h = ImGui.GetTextLineHeightWithSpacing(ctx)
+  local h = math.max(row_h, math.min(#shown * row_h + 8, 320))
+  if ImGui.BeginChild(ctx, '##morelist', 240, h) then
+    for i, e in ipairs(shown) do
+      if ImGui.Selectable(ctx, e.group .. '##more' .. i, state.tab == e.group) then
+        select_tab(e.group)
+        ImGui.CloseCurrentPopup(ctx)
+      end
+    end
+    if #shown == 0 then ImGui.TextDisabled(ctx, 'No matching group') end
+    ImGui.EndChild(ctx)
+  end
+  -- Enter picks the first match
+  if #shown > 0 and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter)) then
+    select_tab(shown[1].group)
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
+local function draw_tabs()
+  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+  local rows = math.max(1, math.floor(settings.tab_rows or 2))
+
+  local entries = { { label = 'All', group = nil } }
+  for _, g in ipairs(lib.groups) do entries[#entries + 1] = { label = g, group = g } end
+  for _, e in ipairs(entries) do e.w = button_width(e.label) end
+
+  -- groups that don't fit in the rows go in the "N more" list
+  local packed, hidden = pack_tabs(entries, avail, rows, sp, 0)
+  local more_w = 0
+  if #hidden > 0 then
+    more_w = button_width(('%d more'):format(#entries)) -- room for the widest count
+    packed, hidden = pack_tabs(entries, avail, rows, sp, more_w + sp)
+    -- the selected group always stays visible: swap it in for the last visible tab(s)
+    local sel_hidden
+    for i, e in ipairs(hidden) do if e.group == state.tab and state.tab then sel_hidden = i end end
+    if sel_hidden then
+      local e = table.remove(hidden, sel_hidden)
+      local last = packed[#packed]
+      local used = 0
+      for i, t in ipairs(last) do used = used + t.w + (i > 1 and sp or 0) end
+      while #last > 1 and used + sp + e.w > avail - more_w - sp do
+        local out = table.remove(last)
+        used = used - out.w - sp
+        table.insert(hidden, 1, out)
+      end
+      last[#last + 1] = e
+    end
+  end
+
+  state.tab_rects = {}
+  local idx = 0
+  for r_i, row in ipairs(packed) do
+    for c_i, e in ipairs(row) do
+      if c_i > 1 then ImGui.SameLine(ctx) end
+      idx = idx + 1
+      local pressed = tab_button(e.label, state.tab == e.group, 'tab' .. idx)
+      -- drag a group tab to reorder the groups
+      if e.group and not state.group_drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, 0) then
+        state.group_drag = e.group
+      end
+      if pressed and not state.group_drag then select_tab(e.group) end
+      -- drop a tile on a group tab to add it to that group
+      if e.group then
+        local x1, y1 = ImGui.GetItemRectMin(ctx)
+        local x2, y2 = ImGui.GetItemRectMax(ctx)
+        state.tab_rects[#state.tab_rects + 1] = { e.group, x1, y1, x2, y2 }
+        -- plain drag (handled by handle_track_drag): highlight the tab under the mouse
+        if state.track_drag then
+          local mx, my = ImGui.GetMousePos(ctx)
+          if mx >= x1 and mx <= x2 and my >= y1 and my <= y2 then
+            local col = has_group(state.track_drag, e.group) and REMOVE_COLOR or settings.col_accent
+            ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, col, 6, 0, 2)
+          end
+        end
+        -- Cmd/Ctrl+drag (ImGui drag and drop)
+        if ImGui.BeginDragDropTarget(ctx) then
+          local rv, payload = ImGui.AcceptDragDropPayload(ctx, 'PP_TILE')
+          local p = rv and lib_index[payload]
+          if p then toggle_plugin_group(p, e.group) end
+          ImGui.EndDragDropTarget(ctx)
+        end
+      end
+    end
+    -- "N more" button at the right end of the last row
+    if r_i == #packed and #hidden > 0 then
+      local label = ('%d more'):format(#hidden)
+      local x = ImGui.GetCursorPosX(ctx)
+      local after = x
+      if #row > 0 then ImGui.SameLine(ctx); after = ImGui.GetCursorPosX(ctx) end
+      ImGui.SetCursorPosX(ctx, math.max(after, x + avail - button_width(label)))
+      if ImGui.Button(ctx, label .. '##more') then ImGui.OpenPopup(ctx, '##moregroups') end
+      ImGui.SetItemTooltip(ctx, 'More groups')
+    end
+  end
+  draw_more_popup(hidden)
   handle_group_tab_drag(sp)
 end
 
@@ -1929,6 +2018,7 @@ local function draw_settings_modal()
   ImGui.SetNextItemWidth(ctx, W); _, s.image_aspect = ImGui.SliderDouble(ctx, 'Image height', s.image_aspect, 0.35, 1.2, '%.2f x width')
   ImGui.SetNextItemWidth(ctx, W); _, s.tile_spacing = ImGui.SliderInt(ctx, 'Tile spacing', s.tile_spacing, 4, 32)
   ImGui.SetNextItemWidth(ctx, W); _, s.label_lines = ImGui.SliderInt(ctx, 'Label lines', s.label_lines, 1, 4)
+  ImGui.SetNextItemWidth(ctx, W); _, s.tab_rows = ImGui.SliderInt(ctx, 'Group tab rows', s.tab_rows, 1, 6)
   ImGui.SetNextItemWidth(ctx, W); _, s.font_size = ImGui.SliderInt(ctx, 'Font size', s.font_size, 11, 22)
   if ImGui.RadioButton(ctx, 'Whole image on blurred background', s.image_style ~= 'fill') then s.image_style = 'blur' end
   ImGui.SameLine(ctx)
