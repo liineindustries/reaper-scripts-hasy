@@ -1,9 +1,8 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.3
+-- @version 0.1.4
 -- @changelog
---   New "Hide missing" button hides projects whose file can't be found.
---   The Recent page heading now reads "My Studio".
+--   The footer now says "Created by Hasy Miller", like the other scripts.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -15,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.3'
+local VERSION = '0.1.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1912,9 +1911,9 @@ local function draw_footer()
     if not state.compact then text = text .. '   |   Double-click or Enter: open   |   Right-click: more' end
   end
   ImGui.PushFont(ctx, nil, fs(0.82))
-  local credit = 'Hasy Miller'
-  local cw = ImGui.CalcTextSize(ctx, credit)
-  local show_credit = avail - cw > 260
+  local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
+  local cw = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
+  local show_credit = avail - cw > 200
   ImGui.AlignTextToFramePadding(ctx)
   local cx, cy = ImGui.GetCursorScreenPos(ctx)
   ImGui.PushClipRect(ctx, cx, cy, cx + avail - (show_credit and cw + 16 or 0), cy + ImGui.GetFrameHeight(ctx), true)
@@ -1922,7 +1921,9 @@ local function draw_footer()
   ImGui.PopClipRect(ctx)
   if show_credit then
     ImGui.SameLine(ctx, start_x + avail - cw)
-    ImGui.TextColored(ctx, with_alpha(settings.col_accent, 0.7), credit)
+    ImGui.TextDisabled(ctx, credit_pre)
+    ImGui.SameLine(ctx, 0, 0)
+    ImGui.TextColored(ctx, settings.col_accent, credit_name)
   end
   ImGui.PopFont(ctx)
 end
