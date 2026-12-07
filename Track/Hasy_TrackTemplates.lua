@@ -1,21 +1,22 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.1
+-- @version 0.1.2
 -- @changelog
---   New default colors: accent #00B8EB, background #101112.
---   Colors you already set in the settings are kept.
+--   Drag a template onto a track to apply it to that track,
+--   or onto empty space below the tracks to add it at the end.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
 --   Double-click a template to insert it below the selected track,
 --   or Opt/Alt + double-click to apply it to the selected tracks
 --   (their FX, routing and settings are replaced, their items are kept).
+--   You can also drag a template onto a track to apply it there.
 --
 --   Requires ReaImGui 0.10+.
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.1'
+local VERSION = '0.1.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -66,6 +67,8 @@ local state = {
   sel = 1,
   focus_search = true,
   scroll_to_sel = false,
+  drag = nil,     -- template being dragged out onto a track
+  win_rect = nil, -- this window, in ImGui coordinates
   toast = nil, toast_t = 0, toast_err = false,
   font_size = 14,
 }
@@ -188,19 +191,23 @@ end
 
 local KEEP_FROM_TARGET = { TRACKID = true, ISBUS = true, AUXRECV = true }
 
-local function apply_template(t)
+-- Applies a template to `tracks` (default: the selected tracks).
+local function apply_template(t, tracks)
+  if not tracks then
+    tracks = {}
+    for i = 0, r.CountSelectedTracks(0) - 1 do tracks[#tracks + 1] = r.GetSelectedTrack(0, i) end
+  end
   local text = read_file(t.path)
   local tpl = text and first_track_lines(text)
   if not tpl then toast('Could not read ' .. t.name, true) return end
   local _, tpl_body = separate_items(tpl)
 
-  local n = r.CountSelectedTracks(0)
+  local n = #tracks
   if n == 0 then toast('Select a track first', true) return end
 
   r.Undo_BeginBlock()
   r.PreventUIRefresh(1)
-  for i = 0, n - 1 do
-    local tr = r.GetSelectedTrack(0, i)
+  for _, tr in ipairs(tracks) do
     local ok, old = r.GetTrackStateChunk(tr, '', false)
     if ok then
       local header, old_body, items = separate_items(split_lines(old))
@@ -235,6 +242,30 @@ local function insert_template(t)
   -- Opening a track template inserts its tracks below the selected track.
   r.Main_openProject(t.path)
   toast('Inserted ' .. t.name)
+end
+
+-- Inserts a template after the last track.
+local function insert_template_at_end(t)
+  local before = r.CountTracks(0)
+  r.Undo_BeginBlock()
+  r.PreventUIRefresh(1)
+  r.Main_openProject(t.path)
+  -- The new tracks come in selected; move them to the end if they landed elsewhere.
+  local added = r.CountTracks(0) - before
+  if added > 0 and r.CountSelectedTracks(0) == added and r.ReorderSelectedTracks then
+    r.ReorderSelectedTracks(r.CountTracks(0), 0)
+  end
+  r.PreventUIRefresh(-1)
+  r.TrackList_AdjustWindows(false)
+  r.Undo_EndBlock('Insert track template: ' .. t.name, -1)
+  toast('Inserted ' .. t.name .. ' at the end')
+end
+
+local function track_label(tr)
+  local num = r.GetMediaTrackInfo_Value(tr, 'IP_TRACKNUMBER')
+  if num == -1 then return 'Master' end
+  local _, name = r.GetSetMediaTrackInfo_String(tr, 'P_NAME', '', false)
+  return ('Track %d'):format(math.floor(num)) .. (name ~= '' and (': ' .. name) or '')
 end
 
 local function reveal(path)
@@ -323,6 +354,63 @@ local function activate(t, mods, docked)
   end
 end
 
+-- What's under the mouse in REAPER? nil when over this window or nowhere useful.
+local function drop_target_under_mouse()
+  local mx, my = r.GetMousePosition()
+  local ix, iy = ImGui.PointConvertNative(ctx, mx, my, false)
+  local wr = state.win_rect
+  if wr and ix >= wr[1] and ix <= wr[3] and iy >= wr[2] and iy <= wr[4] then return nil end
+  local tr, info = r.GetThingFromPoint(mx, my)
+  if tr and r.GetMediaTrackInfo_Value(tr, 'IP_TRACKNUMBER') == -1 then return nil end -- not the master
+  if tr and not (info or ''):match('^envelope') then
+    -- Dropping on one of the selected tracks applies to all of them.
+    if r.IsTrackSelected(tr) and r.CountSelectedTracks(0) > 1 then
+      local tracks = {}
+      for i = 0, r.CountSelectedTracks(0) - 1 do tracks[#tracks + 1] = r.GetSelectedTrack(0, i) end
+      return { kind = 'apply', tracks = tracks, label = 'Apply to ' .. plural(#tracks, 'selected track') }
+    end
+    return { kind = 'apply', tracks = { tr }, label = 'Apply to ' .. track_label(tr) }
+  end
+  if not tr and info and (info:match('^arrange') or info:match('^tcp') or info:match('^mcp')) then
+    return { kind = 'end', label = 'Insert after the last track' }
+  end
+  return nil
+end
+
+local function handle_drag(docked)
+  local t = state.drag
+  if not t then return end
+  local target = drop_target_under_mouse()
+  -- The real OS button state is more reliable once the mouse has left our window.
+  local down = ImGui.IsMouseDown(ctx, ImGui.MouseButton_Left)
+  if r.JS_Mouse_GetState then down = (r.JS_Mouse_GetState(1) & 1) == 1 end
+  if down then
+    if ImGui.BeginTooltip(ctx) then
+      ImGui.Text(ctx, t.name)
+      if target then
+        ImGui.TextColored(ctx, COL.accent, '-> ' .. target.label)
+      else
+        ImGui.TextDisabled(ctx, 'Drop on a track, or below the last track')
+      end
+      ImGui.EndTooltip(ctx)
+    end
+    return
+  end
+  -- Mouse released: drop.
+  state.drag = nil
+  if not target then return end
+  local keep = docked or (ImGui.GetKeyMods(ctx) & ImGui.Mod_Shift) ~= 0
+  if target.kind == 'apply' then
+    local tracks = target.tracks
+    pending = function()
+      apply_template(t, tracks)
+      if not keep then state.open = false end
+    end
+  else
+    run(insert_template_at_end, t, keep)
+  end
+end
+
 local function draw_search(docked)
   local refresh_w = ImGui.CalcTextSize(ctx, 'Refresh') + 20
   ImGui.SetNextItemWidth(ctx, -(refresh_w + 8))
@@ -390,15 +478,20 @@ local function draw_list(docked, h)
     ImGui.PushID(ctx, i)
     if ImGui.Selectable(ctx, t.name, i == state.sel, ImGui.SelectableFlags_AllowDoubleClick, 0, fs(1.6)) then
       state.sel = i
-      if ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
+      if not state.drag and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
         activate(t, ImGui.GetKeyMods(ctx), docked)
       end
+    end
+    -- Dragging a template starts a drag out onto a track.
+    if not state.drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, ImGui.MouseButton_Left) then
+      state.drag = t
+      state.sel = i
     end
     if i == state.sel and state.scroll_to_sel then
       ImGui.SetScrollHereY(ctx, 0.5)
       state.scroll_to_sel = false
     end
-    if ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_DelayNormal) then
+    if not state.drag and ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_DelayNormal) then
       ImGui.SetTooltip(ctx, t.path)
     end
     if ImGui.BeginPopupContextItem(ctx) then
@@ -425,7 +518,7 @@ local function draw_footer(compact)
   else
     col = dim_text(0.4)
     text = plural(#state.list, 'template')
-    if not compact then text = text .. '   |   Double-click: insert   |   Opt/Alt: apply to selected' end
+    if not compact then text = text .. '   |   Double-click: insert   |   Opt/Alt: apply to selected   |   Drag onto a track: apply' end
   end
   ImGui.PushFont(ctx, nil, fs(0.82))
   local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
@@ -453,11 +546,15 @@ local function draw_main()
   if not visible then return end
   local docked = ImGui.IsWindowDocked(ctx)
   local w = ImGui.GetContentRegionAvail(ctx)
+  local wx, wy = ImGui.GetWindowPos(ctx)
+  local ww, wh = ImGui.GetWindowSize(ctx)
+  state.win_rect = { wx, wy, wx + ww, wy + wh }
 
   draw_search(docked)
   local footer_h = ImGui.GetFrameHeight(ctx) + 8
   draw_list(docked, -footer_h)
   draw_footer(w < 560)
+  handle_drag(docked)
   ImGui.End(ctx)
 end
 

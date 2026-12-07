@@ -35,7 +35,7 @@ To get updates later, run **Extensions → ReaPack → Synchronize packages**.
 | 🎛️ | [**Plugin Picker**](#plugin-picker) | FX | A fast, visual plugin browser with screenshots, groups and drag & drop |
 | 🎧 | [**Sample Browser**](#sample-browser) | Media | A tidy sample library with a folder tree, search, waveform preview and drag & drop |
 | 🗂️ | [**Project Dashboard**](#project-dashboard) | Project | A start screen with your recent projects, pins, templates and a quick new-project form |
-| 🧩 | [**Track Templates**](#track-templates) | Track | A searchable list of your track templates: insert one, or apply it to the selected tracks |
+| 🧩 | [**Track Templates**](#track-templates) | Track | A searchable list of your track templates: insert one, or drag it onto a track to apply it |
 
 ---
 
@@ -264,7 +264,9 @@ Templates in subfolders of your `TrackTemplates` folder are listed under the fol
 | --- | --- |
 | **Double-click** / `Enter` | Insert the template below the selected track |
 | **Opt/Alt + double-click** / `Opt/Alt+Enter` | Apply it to the selected tracks: their FX, settings and name are replaced, their items, sends to them and folder position are kept |
-| **Shift** + either of the above | Do it and keep the window open |
+| **Drag** a template onto a track | Apply it to that track (or to all selected tracks, if you drop it on one of them) |
+| **Drag** a template below the last track | Insert it at the end of the project |
+| **Shift** + any of the above | Do it and keep the window open |
 | **Right-click** a template | Insert, apply, or show the file in Finder/Explorer |
 | `↑` `↓` | Select the previous / next template |
 | `Esc` | Clear the search, or close the window |
