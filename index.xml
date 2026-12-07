@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="c1eff1ab6a63bd0d21a73a7925c2f388c89d1665">
+<index version="1" name="hasy Scripts" commit="fcbbc62bf04ed40c947ecaf11a4944fbd5fe8be7">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -208,6 +208,14 @@ The Recent page heading now reads "My Studio".]]></changelog>
       <version name="0.1.6" author="Hasy Miller" time="2026-12-07T01:03:37Z">
         <changelog><![CDATA[Fixed a possible "Calling End() too many times" error when the window opens or is docked.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/76d2a73230966a0757ffc9cc050dcbbbcd21010d/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.2.0" author="Hasy Miller" time="2026-12-07T04:24:48Z">
+        <changelog><![CDATA[Folders: group your projects into your own folders in the sidebar.
+They only exist in the dashboard - nothing is moved or renamed on disk.
+Add projects by dragging them onto a folder, from the right-click menu
+or with the Folder picker in the details. Right-click a folder to rename,
+color, reorder or delete it. Tab / Shift+Tab also cycles through folders.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/fcbbc62bf04ed40c947ecaf11a4944fbd5fe8be7/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
