@@ -1,8 +1,9 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.4
+-- @version 0.1.5
 -- @changelog
---   Right-click a template to rename it or move it to the Trash.
+--   Folders: create, rename and trash folders, collapse them, and move templates
+--   between them (right-click > Move to folder, or drag a template onto a folder).
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -10,12 +11,14 @@
 --   or Opt/Alt + double-click to apply it to the selected tracks
 --   (their FX, routing and settings are replaced, their items are kept).
 --   You can also drag a template onto a track to apply it there.
+--   Organize templates in folders (real subfolders of TrackTemplates, so
+--   REAPER's own track template menu shows them too).
 --
 --   Requires ReaImGui 0.10+.
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.4'
+local VERSION = '0.1.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -95,6 +98,7 @@ local DEFAULT_SETTINGS = {
   close_after = true,  -- close the window after inserting or applying (unless docked)
   show_folders = true, -- group the list by subfolder
   keep_name = false,   -- keep the track's own name when applying a template
+  collapsed = {},      -- [folder path] = true for folders that are folded up
 }
 for k, v in pairs(DEFAULT_COLORS) do DEFAULT_SETTINGS[k] = v end
 
@@ -129,14 +133,19 @@ local state = {
   open = true,
   search = '',
   templates = {}, -- { name, folder, path, key }
-  list = {},      -- filtered
+  folders = {},   -- { rel, name, depth, count, total }, in display order
+  list = {},      -- filtered templates, in display order (what the arrows move through)
+  rows = {},      -- what the list draws: folder headings and templates
   sel = 1,
   focus_search = true,
   scroll_to_sel = false,
   open_settings = false,
-  rename_t = nil, rename_buf = '', rename_err = nil, open_rename = false, rename_focus = false,
-  delete_t = nil, open_delete = false,
+  -- The name popup: mode is 'rename', 'rename_folder' or 'new_folder'.
+  name_mode = nil, name_target = nil, name_move = nil, name_buf = '', name_err = nil,
+  open_name = false, name_focus = false,
+  delete_t = nil, open_delete = false, -- { name, path, is_dir, rel, total }
   drag = nil,     -- template being dragged out onto a track
+  drop_folder = nil, -- folder under the mouse while dragging inside the list
   win_rect = nil, -- this window, in ImGui coordinates
   toast = nil, toast_t = 0, toast_err = false,
 }
@@ -150,14 +159,31 @@ local function plural(n, word) return n .. ' ' .. word .. (n == 1 and '' or 's')
 ------------------------------------------------------------------------
 -- Scanning
 ------------------------------------------------------------------------
-local function scan_dir(dir, rel, out)
+local function folder_label(rel) return (rel:gsub('/', ' / ')) end
+local function folder_path(rel) return rel == '' and TEMPLATE_DIR or (TEMPLATE_DIR .. '/' .. rel) end
+local function parent_rel(rel) return rel:match('^(.*)/[^/]*$') or '' end
+local function depth_of(rel) return rel == '' and 0 or select(2, rel:gsub('/', '')) + 1 end
+
+-- Folder paths sort part by part, so a folder is always followed by its subfolders.
+local function rel_less(a, b)
+  local sa, sb = {}, {}
+  for x in a:gmatch('[^/]+') do sa[#sa + 1] = x:lower() end
+  for x in b:gmatch('[^/]+') do sb[#sb + 1] = x:lower() end
+  for i = 1, math.min(#sa, #sb) do
+    if sa[i] ~= sb[i] then return sa[i] < sb[i] end
+  end
+  return #sa < #sb
+end
+
+local function scan_dir(dir, rel, out, folders)
   local i = 0
   while true do
     local f = r.EnumerateFiles(dir, i)
     if not f then break end
     local name = f:match('^(.+)%.[Rr][Tt][Rr][Aa][Cc][Kk][Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]$')
     if name then
-      out[#out + 1] = { name = name, folder = rel, path = dir .. '/' .. f, key = (rel .. ' ' .. name):lower() }
+      out[#out + 1] = { name = name, folder = rel, depth = depth_of(rel), path = dir .. '/' .. f,
+        key = (folder_label(rel) .. ' ' .. name):lower() }
     end
     i = i + 1
   end
@@ -166,45 +192,101 @@ local function scan_dir(dir, rel, out)
     local d = r.EnumerateSubdirectories(dir, i)
     if not d then break end
     if d:sub(1, 1) ~= '.' then
-      scan_dir(dir .. '/' .. d, rel == '' and d or (rel .. ' / ' .. d), out)
+      local sub = rel == '' and d or (rel .. '/' .. d)
+      folders[#folders + 1] = { rel = sub, name = d, depth = depth_of(sub) - 1, count = 0, total = 0 }
+      scan_dir(dir .. '/' .. d, sub, out, folders)
     end
     i = i + 1
   end
 end
 
-local function apply_filter()
+-- Is this folder hidden because it or a folder above it is folded up?
+local function is_folded(rel)
+  while rel ~= '' do
+    if settings.collapsed[rel] then return true end
+    rel = parent_rel(rel)
+  end
+  return false
+end
+
+-- Builds the rows to draw. keep_sel keeps the selected template selected.
+local function apply_filter(keep_sel)
+  local cur = keep_sel and state.list[state.sel]
   local words = {}
   for w in state.search:lower():gmatch('%S+') do words[#words + 1] = w end
-  local list = {}
+  local matched = {}
   for _, t in ipairs(state.templates) do
     local ok = true
     for _, w in ipairs(words) do
       if not t.key:find(w, 1, true) then ok = false break end
     end
-    if ok then list[#list + 1] = t end
+    if ok then matched[#matched + 1] = t end
+  end
+
+  local rows, list = {}, {}
+  local function add(t, indent)
+    list[#list + 1] = t
+    rows[#rows + 1] = { t = t, idx = #list, indent = indent }
   end
   if not settings.show_folders then
-    table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+    table.sort(matched, function(a, b) return a.name:lower() < b.name:lower() end)
+    for _, t in ipairs(matched) do add(t, 0) end
+  else
+    local searching = #words > 0
+    local by_folder = {}
+    for _, t in ipairs(matched) do
+      local g = by_folder[t.folder]
+      if not g then g = {}; by_folder[t.folder] = g end
+      g[#g + 1] = t
+    end
+    for _, t in ipairs(by_folder[''] or {}) do add(t, 0) end
+    for _, f in ipairs(state.folders) do
+      local items = by_folder[f.rel] or {}
+      if searching then
+        -- While searching: only folders with matches, shown flat and open.
+        if #items > 0 then
+          rows[#rows + 1] = { folder = f, count = #items, flat = true }
+          for _, t in ipairs(items) do add(t, 1) end
+        end
+      elseif not is_folded(parent_rel(f.rel)) then
+        rows[#rows + 1] = { folder = f, count = f.total }
+        if not settings.collapsed[f.rel] then
+          for _, t in ipairs(items) do add(t, f.depth + 1) end
+        end
+      end
+    end
   end
-  state.list = list
+  state.rows, state.list = rows, list
+  if cur then
+    for i, t in ipairs(list) do
+      if t.path == cur.path then state.sel = i return end
+    end
+  end
   state.sel = math.max(1, math.min(state.sel, #list))
 end
 
 local function rescan()
   r.EnumerateFiles(TEMPLATE_DIR, -1) -- clear REAPER's directory cache
   r.EnumerateSubdirectories(TEMPLATE_DIR, -1)
-  local out = {}
-  scan_dir(TEMPLATE_DIR, '', out)
+  local out, folders = {}, {}
+  scan_dir(TEMPLATE_DIR, '', out, folders)
   table.sort(out, function(a, b)
-    if a.folder ~= b.folder then
-      if a.folder == '' then return true end
-      if b.folder == '' then return false end
-      return a.folder:lower() < b.folder:lower()
-    end
+    if a.folder ~= b.folder then return rel_less(a.folder, b.folder) end
     return a.name:lower() < b.name:lower()
   end)
-  state.templates = out
-  apply_filter()
+  table.sort(folders, function(a, b) return rel_less(a.rel, b.rel) end)
+  local by_rel = {}
+  for _, f in ipairs(folders) do by_rel[f.rel] = f end
+  for _, t in ipairs(out) do
+    if by_rel[t.folder] then by_rel[t.folder].count = by_rel[t.folder].count + 1 end
+    local rel = t.folder
+    while rel ~= '' do
+      if by_rel[rel] then by_rel[rel].total = by_rel[rel].total + 1 end
+      rel = parent_rel(rel)
+    end
+  end
+  state.templates, state.folders = out, folders
+  apply_filter(true)
 end
 
 ------------------------------------------------------------------------
@@ -361,9 +443,25 @@ end
 
 local function sh_quote(str) return "'" .. str:gsub("'", "'\\''") .. "'" end
 
--- Moves a file to the Trash / Recycle Bin. Never deletes it outright:
--- if that fails, the file stays where it is.
-local function move_to_trash(path)
+-- Is there a file (or, with want_dir, a folder) called name in dir? Case is ignored,
+-- because macOS and Windows treat "Drums" and "drums" as the same name.
+local function dir_has(dir, name, want_dir)
+  local enum = want_dir and r.EnumerateSubdirectories or r.EnumerateFiles
+  enum(dir, -1)
+  local lname, i = name:lower(), 0
+  while true do
+    local e = enum(dir, i)
+    if not e then return false end
+    if e:lower() == lname then return true end
+    i = i + 1
+  end
+end
+
+local function name_taken(dir, name) return dir_has(dir, name, true) or dir_has(dir, name, false) end
+
+-- Moves a file or folder to the Trash / Recycle Bin. Never deletes it outright:
+-- if that fails, it stays where it is.
+local function move_to_trash(path, is_dir)
   if IS_MAC then
     local script = 'tell application "Finder" to delete (POSIX file "'
       .. path:gsub('\\', '\\\\'):gsub('"', '\\"') .. '")'
@@ -371,22 +469,34 @@ local function move_to_trash(path)
   elseif IS_WIN then
     local win_path = path:gsub('/', '\\'):gsub("'", "''")
     r.ExecProcess('powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName Microsoft.VisualBasic; '
-      .. "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('" .. win_path
-      .. "', 'OnlyErrorDialogs', 'SendToRecycleBin')\"", 15000)
+      .. '[Microsoft.VisualBasic.FileIO.FileSystem]::' .. (is_dir and 'DeleteDirectory' or 'DeleteFile')
+      .. "('" .. win_path .. "', 'OnlyErrorDialogs', 'SendToRecycleBin')\"", 15000)
   else
     os.execute('gio trash ' .. sh_quote(path) .. ' >/dev/null 2>&1')
+  end
+  if is_dir then
+    local parent, name = path:match('^(.*)/([^/]+)$')
+    return not dir_has(parent, name, true)
   end
   return not file_exists(path)
 end
 
 local BAD_NAME_CHARS = '[/\\:%*%?"<>|]'
 
+-- Trims a typed name and checks it can be used as a file or folder name.
+local function clean_name(name)
+  name = name:match('^%s*(.-)%s*$')
+  if name == '' then return nil, 'Enter a name.' end
+  if name:find(BAD_NAME_CHARS) then return nil, 'A name can\'t contain / \\ : * ? " < > |' end
+  if name:sub(1, 1) == '.' then return nil, 'A name can\'t start with a dot.' end
+  return name
+end
+
 -- Renames a template file in its own folder. Returns the new path, or nil and a reason.
 local function rename_template(t, new_name)
-  new_name = new_name:match('^%s*(.-)%s*$')
-  if new_name == '' then return nil, 'Enter a name.' end
-  if new_name:find(BAD_NAME_CHARS) then return nil, 'A name can\'t contain / \\ : * ? " < > |' end
-  if new_name:sub(1, 1) == '.' then return nil, 'A name can\'t start with a dot.' end
+  local err
+  new_name, err = clean_name(new_name)
+  if not new_name then return nil, err end
   local dir, ext = t.path:match('^(.*)/[^/]*(%.[^.]+)$')
   local new_path = dir .. '/' .. new_name .. ext
   if new_path == t.path then return t.path end
@@ -394,9 +504,73 @@ local function rename_template(t, new_name)
   if new_path:lower() ~= t.path:lower() and file_exists(new_path) then
     return nil, 'There is already a template called "' .. new_name .. '" in this folder.'
   end
-  local ok, err = os.rename(t.path, new_path)
-  if not ok then return nil, 'Could not rename: ' .. tostring(err) end
+  local ok, rerr = os.rename(t.path, new_path)
+  if not ok then return nil, 'Could not rename: ' .. tostring(rerr) end
   return new_path
+end
+
+local function where(rel) return rel == '' and 'the top level' or folder_label(rel) end
+
+-- Moves a template into another folder ('' = the top level). Returns the new path, or nil and a reason.
+local function move_template(t, rel)
+  if t.folder == rel then return t.path end
+  local file = t.path:match('([^/]+)$')
+  local dest = folder_path(rel)
+  if dir_has(dest, file, false) then
+    return nil, 'There is already a template called "' .. t.name .. '" in ' .. where(rel) .. '.'
+  end
+  local ok, err = os.rename(t.path, dest .. '/' .. file)
+  if not ok then return nil, 'Could not move: ' .. tostring(err) end
+  return dest .. '/' .. file
+end
+
+-- Makes a new folder inside parent ('' = the top level). Returns its path, or nil and a reason.
+local function create_folder(parent, name)
+  local err
+  name, err = clean_name(name)
+  if not name then return nil, err end
+  local dir = folder_path(parent)
+  if name_taken(dir, name) then return nil, 'There is already something called "' .. name .. '" here.' end
+  r.RecursiveCreateDirectory(dir .. '/' .. name, 0)
+  if not dir_has(dir, name, true) then return nil, 'Could not create the folder.' end
+  return parent == '' and name or (parent .. '/' .. name)
+end
+
+-- Folded-up state follows a folder when it is renamed or moved.
+local function move_collapsed(old_rel, new_rel)
+  local moved = {}
+  for k in pairs(settings.collapsed) do
+    if k == old_rel or k:sub(1, #old_rel + 1) == old_rel .. '/' then moved[#moved + 1] = k end
+  end
+  for _, k in ipairs(moved) do
+    settings.collapsed[k] = nil
+    if new_rel then settings.collapsed[new_rel .. k:sub(#old_rel + 1)] = true end
+  end
+end
+
+-- Renames a folder. Returns its new path, or nil and a reason.
+local function rename_folder(f, new_name)
+  local err
+  new_name, err = clean_name(new_name)
+  if not new_name then return nil, err end
+  local parent = parent_rel(f.rel)
+  local new_rel = parent == '' and new_name or (parent .. '/' .. new_name)
+  if new_rel == f.rel then return f.rel end
+  if new_rel:lower() ~= f.rel:lower() and name_taken(folder_path(parent), new_name) then
+    return nil, 'There is already something called "' .. new_name .. '" here.'
+  end
+  local ok, rerr = os.rename(folder_path(f.rel), folder_path(new_rel))
+  if not ok then return nil, 'Could not rename: ' .. tostring(rerr) end
+  move_collapsed(f.rel, new_rel)
+  return new_rel
+end
+
+-- Unfolds a folder and every folder above it.
+local function unfold(rel)
+  while rel ~= '' do
+    settings.collapsed[rel] = nil
+    rel = parent_rel(rel)
+  end
 end
 
 ------------------------------------------------------------------------
@@ -564,31 +738,82 @@ local function select_path(path)
   end
 end
 
-local function draw_rename_modal()
-  if state.open_rename then
-    state.open_rename = false
-    state.rename_focus = true
-    ImGui.OpenPopup(ctx, 'Rename template')
+local NAME_TITLES = { rename = 'Rename template', rename_folder = 'Rename folder', new_folder = 'New folder' }
+
+-- Opens the name popup. move: a template to move into the new folder once it is made.
+local function open_name(mode, target, buf, move)
+  state.name_mode, state.name_target, state.name_buf, state.name_move = mode, target, buf, move
+  state.name_err, state.open_name = nil, true
+end
+
+local function do_move(t, rel)
+  local new_path, err = move_template(t, rel)
+  if not new_path then toast(err, true) return end
+  unfold(rel)
+  rescan()
+  select_path(new_path)
+  if new_path ~= t.path then toast('Moved ' .. t.name .. ' to ' .. where(rel)) end
+end
+
+local function draw_name_modal()
+  local title = NAME_TITLES[state.name_mode or 'rename']
+  if state.open_name then
+    state.open_name = false
+    state.name_focus = true
+    ImGui.OpenPopup(ctx, title)
   end
-  if not ImGui.BeginPopupModal(ctx, 'Rename template', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
-  local t = state.rename_t
-  ImGui.TextDisabled(ctx, t and (t.folder ~= '' and t.folder .. ' / ' or '') .. t.name or '')
-  if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
+  if not ImGui.BeginPopupModal(ctx, title, true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local mode, target = state.name_mode, state.name_target
+  if mode == 'rename' then
+    ImGui.TextDisabled(ctx, (target.folder ~= '' and folder_label(target.folder) .. ' / ' or '') .. target.name)
+  elseif mode == 'rename_folder' then
+    ImGui.TextDisabled(ctx, folder_label(target.rel))
+  else
+    ImGui.TextDisabled(ctx, 'In ' .. where(target))
+  end
+  if state.name_focus then ImGui.SetKeyboardFocusHere(ctx); state.name_focus = false end
   ImGui.SetNextItemWidth(ctx, 320)
   local changed
-  changed, state.rename_buf = ImGui.InputText(ctx, '##rename', state.rename_buf, ImGui.InputTextFlags_AutoSelectAll)
-  if changed then state.rename_err = nil end
+  changed, state.name_buf = ImGui.InputTextWithHint(ctx, '##name', 'Name', state.name_buf, ImGui.InputTextFlags_AutoSelectAll)
+  if changed then state.name_err = nil end
   local enter = enter_pressed_on_last_item()
-  if state.rename_err then ImGui.TextColored(ctx, COL.error, state.rename_err) end
-  if ImGui.Button(ctx, 'Rename') or enter then
-    local new_path, err = rename_template(t, state.rename_buf)
-    if new_path then
-      rescan()
-      select_path(new_path)
-      if new_path ~= t.path then toast('Renamed to ' .. state.rename_buf:match('^%s*(.-)%s*$')) end
-      ImGui.CloseCurrentPopup(ctx)
+  if state.name_move then ImGui.TextDisabled(ctx, state.name_move.name .. ' will be moved into it.') end
+  if state.name_err then ImGui.TextColored(ctx, COL.error, state.name_err) end
+  if ImGui.Button(ctx, mode == 'new_folder' and 'Create' or 'Rename') or enter then
+    local typed = state.name_buf:match('^%s*(.-)%s*$')
+    if mode == 'rename' then
+      local new_path, err = rename_template(target, state.name_buf)
+      if new_path then
+        rescan()
+        select_path(new_path)
+        if new_path ~= target.path then toast('Renamed to ' .. typed) end
+        ImGui.CloseCurrentPopup(ctx)
+      else
+        state.name_err = err
+      end
+    elseif mode == 'rename_folder' then
+      local new_rel, err = rename_folder(target, state.name_buf)
+      if new_rel then
+        rescan()
+        if new_rel ~= target.rel then toast('Renamed folder to ' .. typed) end
+        ImGui.CloseCurrentPopup(ctx)
+      else
+        state.name_err = err
+      end
     else
-      state.rename_err = err
+      local rel, err = create_folder(target, state.name_buf)
+      if rel then
+        unfold(rel)
+        if state.name_move then
+          do_move(state.name_move, rel)
+        else
+          rescan()
+          toast('Created folder ' .. typed)
+        end
+        ImGui.CloseCurrentPopup(ctx)
+      else
+        state.name_err = err
+      end
     end
   end
   ImGui.SameLine(ctx)
@@ -598,14 +823,32 @@ end
 
 local TRASH_NAME = IS_WIN and 'Recycle Bin' or 'Trash'
 
+local function ask_delete_template(t)
+  state.delete_t = { name = t.name, path = t.path }
+  state.open_delete = true
+end
+
+local function ask_delete_folder(f)
+  state.delete_t = { name = f.name, path = folder_path(f.rel), is_dir = true, rel = f.rel, total = f.total }
+  state.open_delete = true
+end
+
 local function draw_delete_modal()
+  local d = state.delete_t
+  local title = d and d.is_dir and 'Delete folder' or 'Delete template'
   if state.open_delete then
     state.open_delete = false
-    ImGui.OpenPopup(ctx, 'Delete template')
+    ImGui.OpenPopup(ctx, title)
   end
-  if not ImGui.BeginPopupModal(ctx, 'Delete template', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
-  local t = state.delete_t
-  ImGui.Text(ctx, 'Move "' .. (t and t.name or '') .. '" to the ' .. TRASH_NAME .. '?')
+  if not ImGui.BeginPopupModal(ctx, title, true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  if d and d.is_dir then
+    ImGui.Text(ctx, 'Move the folder "' .. d.name .. '" to the ' .. TRASH_NAME .. '?')
+    if d.total > 0 then
+      ImGui.TextColored(ctx, COL.error, 'The ' .. plural(d.total, 'template') .. ' inside go with it.')
+    end
+  else
+    ImGui.Text(ctx, 'Move "' .. (d and d.name or '') .. '" to the ' .. TRASH_NAME .. '?')
+  end
   ImGui.TextDisabled(ctx, 'Tracks already in your projects are not affected.')
   ImGui.Dummy(ctx, 0, 2)
   ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(COL.error, 0.75))
@@ -613,12 +856,13 @@ local function draw_delete_modal()
   ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0xFFFFFFFF)
   local yes = ImGui.Button(ctx, 'Move to ' .. TRASH_NAME)
   ImGui.PopStyleColor(ctx, 3)
-  if yes and t then
-    if move_to_trash(t.path) then
-      toast('Moved ' .. t.name .. ' to the ' .. TRASH_NAME)
+  if yes and d then
+    if move_to_trash(d.path, d.is_dir) then
+      if d.is_dir then move_collapsed(d.rel, nil) end
+      toast('Moved ' .. d.name .. ' to the ' .. TRASH_NAME)
       rescan()
     else
-      toast('Could not move ' .. t.name .. ' to the ' .. TRASH_NAME, true)
+      toast('Could not move ' .. d.name .. ' to the ' .. TRASH_NAME, true)
     end
     ImGui.CloseCurrentPopup(ctx)
   end
@@ -653,14 +897,17 @@ end
 local function handle_drag(docked)
   local t = state.drag
   if not t then return end
-  local target = drop_target_under_mouse()
+  local folder = state.drop_folder
+  local target = folder == nil and drop_target_under_mouse() or nil
   -- The real OS button state is more reliable once the mouse has left our window.
   local down = ImGui.IsMouseDown(ctx, ImGui.MouseButton_Left)
   if r.JS_Mouse_GetState then down = (r.JS_Mouse_GetState(1) & 1) == 1 end
   if down then
     if ImGui.BeginTooltip(ctx) then
       ImGui.Text(ctx, t.name)
-      if target then
+      if folder then
+        ImGui.TextColored(ctx, COL.accent, '-> Move to ' .. where(folder))
+      elseif target then
         ImGui.TextColored(ctx, COL.accent, '-> ' .. target.label)
       else
         ImGui.TextDisabled(ctx, 'Drop on a track, or below the last track')
@@ -671,6 +918,7 @@ local function handle_drag(docked)
   end
   -- Mouse released: drop.
   state.drag = nil
+  if folder then do_move(t, folder) return end
   if not target then return end
   local keep = docked or (ImGui.GetKeyMods(ctx) & ImGui.Mod_Shift) ~= 0
   if target.kind == 'apply' then
@@ -723,10 +971,124 @@ local function draw_search(docked)
   end
 end
 
+local function draw_triangle(dl, cx, cy, sz, open, col)
+  if open then
+    ImGui.DrawList_AddTriangleFilled(dl, cx - sz, cy - sz * 0.5, cx + sz, cy - sz * 0.5, cx, cy + sz * 0.6, col)
+  else
+    ImGui.DrawList_AddTriangleFilled(dl, cx - sz * 0.5, cy - sz, cx - sz * 0.5, cy + sz, cx + sz * 0.6, cy, col)
+  end
+end
+
+local function folder_menu(f)
+  if ImGui.MenuItem(ctx, 'New folder inside…') then open_name('new_folder', f.rel, '') end
+  if ImGui.MenuItem(ctx, 'Rename…') then open_name('rename_folder', f, f.name) end
+  if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal(folder_path(f.rel)) end
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'Move to ' .. TRASH_NAME .. '…') then ask_delete_folder(f) end
+end
+
+local function draw_folder_row(row, step, first)
+  local f = row.folder
+  ImGui.Dummy(ctx, 0, first and 0 or 3)
+  local indent = row.flat and 0 or f.depth * step
+  local folded = not row.flat and settings.collapsed[f.rel]
+  local h = fs(1.45)
+  local x1, y1 = ImGui.GetCursorScreenPos(ctx)
+  local clicked = ImGui.Selectable(ctx, '##folder', false, ImGui.SelectableFlags_None, 0, h)
+  local hovered = ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_AllowWhenBlockedByActiveItem)
+  local x2 = select(1, ImGui.GetItemRectMax(ctx))
+  local dl = ImGui.GetWindowDrawList(ctx)
+  if state.drag and hovered and state.drag.folder ~= f.rel then
+    state.drop_folder = f.rel
+    ImGui.DrawList_AddRectFilled(dl, x1, y1, x2, y1 + h, with_alpha(COL.accent, 0.18), 4)
+    ImGui.DrawList_AddRect(dl, x1, y1, x2, y1 + h, COL.accent, 4)
+  end
+  local col = hovered and COL.text or dim_text(0.55)
+  local cy = y1 + h / 2
+  if not row.flat then draw_triangle(dl, x1 + indent + step / 2, cy, fs(0.22), not folded, col) end
+  ImGui.PushFont(ctx, nil, fs(0.82))
+  local label = (row.flat and folder_label(f.rel) or f.name):upper()
+  local count = tostring(row.count)
+  local cw, th = ImGui.CalcTextSize(ctx, count)
+  local tx = x1 + indent + (row.flat and 0 or step)
+  ImGui.DrawList_PushClipRect(dl, tx, y1, x2 - cw - 10, y1 + h, true)
+  ImGui.DrawList_AddText(dl, tx, cy - th / 2, col, label)
+  ImGui.DrawList_PopClipRect(dl)
+  ImGui.DrawList_AddText(dl, x2 - cw - 4, cy - th / 2, dim_text(0.3), count)
+  ImGui.PopFont(ctx)
+  if clicked and not row.flat then
+    settings.collapsed[f.rel] = (not folded) or nil
+    apply_filter(true)
+  end
+  if ImGui.BeginPopupContextItem(ctx) then
+    folder_menu(f)
+    ImGui.EndPopup(ctx)
+  end
+end
+
+local function move_menu(t)
+  if not ImGui.BeginMenu(ctx, 'Move to folder') then return end
+  if ImGui.MenuItem(ctx, 'Top level', nil, t.folder == '', t.folder ~= '') then do_move(t, '') end
+  for _, f in ipairs(state.folders) do
+    if ImGui.MenuItem(ctx, string.rep('    ', f.depth) .. f.name, nil, t.folder == f.rel, t.folder ~= f.rel) then
+      do_move(t, f.rel)
+    end
+  end
+  ImGui.Separator(ctx)
+  if ImGui.MenuItem(ctx, 'New folder…') then open_name('new_folder', '', '', t) end
+  ImGui.EndMenu(ctx)
+end
+
+local function draw_template_row(row, step, docked)
+  local t, i = row.t, row.idx
+  if row.indent > 0 then ImGui.Indent(ctx, row.indent * step) end
+  if ImGui.Selectable(ctx, t.name, i == state.sel, ImGui.SelectableFlags_AllowDoubleClick, 0, fs(1.6)) then
+    state.sel = i
+    if not state.drag and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
+      activate(t, ImGui.GetKeyMods(ctx), docked)
+    end
+  end
+  if row.indent > 0 then ImGui.Unindent(ctx, row.indent * step) end
+  -- Dragging a template starts a drag out onto a track (or onto another folder).
+  if not state.drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, ImGui.MouseButton_Left) then
+    state.drag = t
+    state.sel = i
+  end
+  -- Dropping onto a template in another folder moves it into that folder.
+  if state.drag and settings.show_folders and state.drag.folder ~= t.folder
+    and ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_AllowWhenBlockedByActiveItem) then
+    state.drop_folder = t.folder
+    local x1, y1 = ImGui.GetItemRectMin(ctx)
+    local x2, y2 = ImGui.GetItemRectMax(ctx)
+    ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, with_alpha(COL.accent, 0.6), 4)
+  end
+  if i == state.sel and state.scroll_to_sel then
+    ImGui.SetScrollHereY(ctx, 0.5)
+    state.scroll_to_sel = false
+  end
+  if not state.drag and ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_DelayNormal) then
+    ImGui.SetTooltip(ctx, t.path)
+  end
+  if ImGui.BeginPopupContextItem(ctx) then
+    state.sel = i
+    local has_sel = r.CountSelectedTracks(0) > 0
+    if ImGui.MenuItem(ctx, 'Insert below selected track') then run(insert_template, t, docked) end
+    if ImGui.MenuItem(ctx, 'Apply to selected tracks', nil, false, has_sel) then run(apply_template, t, docked) end
+    ImGui.Separator(ctx)
+    move_menu(t)
+    if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal(t.path) end
+    ImGui.Separator(ctx)
+    if ImGui.MenuItem(ctx, 'Rename…') then open_name('rename', t, t.name) end
+    if ImGui.MenuItem(ctx, 'Move to ' .. TRASH_NAME .. '…') then ask_delete_template(t) end
+    ImGui.EndPopup(ctx)
+  end
+end
+
 local function draw_list(docked, h)
+  state.drop_folder = nil
   if not ImGui.BeginChild(ctx, '##list', 0, h, ImGui.ChildFlags_None) then return end
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 8, 2)
-  if #state.templates == 0 then
+  if #state.templates == 0 and #state.folders == 0 then
     ImGui.Dummy(ctx, 0, 6)
     ImGui.TextWrapped(ctx, 'No track templates found.')
     ImGui.TextDisabled(ctx, 'Save one with Track > Save tracks as track template, then click Refresh.')
@@ -735,60 +1097,58 @@ local function draw_list(docked, h)
       r.RecursiveCreateDirectory(TEMPLATE_DIR, 0)
       reveal(TEMPLATE_DIR .. '/')
     end
-  elseif #state.list == 0 then
+  elseif #state.rows == 0 and state.search ~= '' then
     ImGui.Dummy(ctx, 0, 6)
     ImGui.TextDisabled(ctx, 'No templates match "' .. state.search .. '"')
   end
 
-  local last_folder
-  for i, t in ipairs(state.list) do
-    if settings.show_folders and t.folder ~= last_folder then
-      last_folder = t.folder
-      if t.folder ~= '' then
-        ImGui.Dummy(ctx, 0, i > 1 and 6 or 2)
-        ImGui.PushFont(ctx, nil, fs(0.82))
-        ImGui.TextColored(ctx, dim_text(0.45), t.folder:upper())
-        ImGui.PopFont(ctx)
-      end
-    end
-    ImGui.PushID(ctx, i)
-    if ImGui.Selectable(ctx, t.name, i == state.sel, ImGui.SelectableFlags_AllowDoubleClick, 0, fs(1.6)) then
-      state.sel = i
-      if not state.drag and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
-        activate(t, ImGui.GetKeyMods(ctx), docked)
-      end
-    end
-    -- Dragging a template starts a drag out onto a track.
-    if not state.drag and ImGui.IsItemActive(ctx) and ImGui.IsMouseDragging(ctx, ImGui.MouseButton_Left) then
-      state.drag = t
-      state.sel = i
-    end
-    if i == state.sel and state.scroll_to_sel then
-      ImGui.SetScrollHereY(ctx, 0.5)
-      state.scroll_to_sel = false
-    end
-    if not state.drag and ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_DelayNormal) then
-      ImGui.SetTooltip(ctx, t.path)
-    end
-    if ImGui.BeginPopupContextItem(ctx) then
-      state.sel = i
-      local has_sel = r.CountSelectedTracks(0) > 0
-      if ImGui.MenuItem(ctx, 'Insert below selected track') then run(insert_template, t, docked) end
-      if ImGui.MenuItem(ctx, 'Apply to selected tracks', nil, false, has_sel) then run(apply_template, t, docked) end
-      ImGui.Separator(ctx)
-      if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal(t.path) end
-      ImGui.Separator(ctx)
-      if ImGui.MenuItem(ctx, 'Rename…') then
-        state.rename_t, state.rename_buf, state.rename_err = t, t.name, nil
-        state.open_rename = true
-      end
-      if ImGui.MenuItem(ctx, 'Move to ' .. TRASH_NAME .. '…') then
-        state.delete_t = t
-        state.open_delete = true
-      end
-      ImGui.EndPopup(ctx)
+  local step = fs(1.0)
+  local rows = state.rows -- folding a folder rebuilds state.rows mid-loop
+  for n, row in ipairs(rows) do
+    ImGui.PushID(ctx, row.folder and ('f:' .. row.folder.rel) or row.t.path)
+    if row.folder then
+      draw_folder_row(row, step, n == 1)
+    else
+      draw_template_row(row, step, docked)
     end
     ImGui.PopID(ctx)
+  end
+
+  -- While dragging a template out of a folder, the space below the list means "top level".
+  if state.drag and settings.show_folders and state.drag.folder ~= '' then
+    ImGui.Dummy(ctx, 0, 4)
+    local zh = math.max(fs(1.8), select(2, ImGui.GetContentRegionAvail(ctx)) - 2)
+    local x1, y1 = ImGui.GetCursorScreenPos(ctx)
+    ImGui.InvisibleButton(ctx, '##top_level_drop', -1, zh)
+    local x2 = select(1, ImGui.GetItemRectMax(ctx))
+    local over = ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_AllowWhenBlockedByActiveItem)
+    if over then state.drop_folder = '' end
+    local dl = ImGui.GetWindowDrawList(ctx)
+    ImGui.DrawList_AddRect(dl, x1, y1, x2, y1 + zh, over and COL.accent or dim_text(0.15), 4)
+    local tw, th = ImGui.CalcTextSize(ctx, 'Top level')
+    ImGui.DrawList_AddText(dl, x1 + (x2 - x1 - tw) / 2, y1 + math.min(zh, fs(1.8)) / 2 - th / 2,
+      over and COL.accent or dim_text(0.35), 'Top level')
+  end
+
+  -- Right-click on empty space.
+  if ImGui.BeginPopupContextWindow(ctx, '##list_menu', ImGui.PopupFlags_MouseButtonRight | ImGui.PopupFlags_NoOpenOverItems) then
+    if ImGui.MenuItem(ctx, 'New folder…') then open_name('new_folder', '', '') end
+    if settings.show_folders and #state.folders > 0 then
+      if ImGui.MenuItem(ctx, 'Fold all folders') then
+        for _, f in ipairs(state.folders) do settings.collapsed[f.rel] = true end
+        apply_filter(true)
+      end
+      if ImGui.MenuItem(ctx, 'Unfold all folders') then
+        settings.collapsed = {}
+        apply_filter(true)
+      end
+    end
+    ImGui.Separator(ctx)
+    if ImGui.MenuItem(ctx, 'Show TrackTemplates in ' .. FILE_MANAGER) then
+      r.RecursiveCreateDirectory(TEMPLATE_DIR, 0)
+      reveal(TEMPLATE_DIR .. '/')
+    end
+    ImGui.EndPopup(ctx)
   end
   ImGui.PopStyleVar(ctx)
   ImGui.EndChild(ctx)
@@ -840,7 +1200,7 @@ local function draw_main()
   draw_list(docked, -footer_h)
   draw_footer(w < 560)
   draw_settings_modal()
-  draw_rename_modal()
+  draw_name_modal()
   draw_delete_modal()
   handle_drag(docked)
   ImGui.End(ctx)

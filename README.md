@@ -355,7 +355,7 @@ Find a track template by typing a few letters and add it with a double-click.
 | 🖱️ **Drag & drop** | Drag a template onto a track to apply it there, or below the last track to add it at the end of the project. |
 | ✏️ **Rename & delete** | Right-click a template to rename it or move it to the Trash. |
 | ⚙️ **Settings** | Close after inserting, keep the track's name when applying, group by folder, font size and colors. |
-| 🗂️ **Subfolders** | Templates in subfolders of your `TrackTemplates` folder are listed under the folder's name. |
+| 🗂️ **Folders** | Sort your templates into folders: create, rename and fold them, and drag a template onto a folder to move it there. They are real subfolders of `TrackTemplates`, so REAPER's own template menu shows them too. |
 | 🪟 **Dockable** | Docked, the window stays open after inserting. |
 
 ### 🚀 Getting started
@@ -374,7 +374,11 @@ Find a track template by typing a few letters and add it with a double-click.
 | **Drag** a template onto a track | Apply it to that track (or to all selected tracks, if you drop it on one of them) |
 | **Drag** a template below the last track | Insert it at the end of the project |
 | **Shift** + any of the above | Do it and keep the window open |
-| **Right-click** a template | Insert, apply, show the file in Finder/Explorer, rename it, or move it to the Trash (Recycle Bin on Windows) |
+| **Drag** a template onto a folder (or onto a template in it) | Move it into that folder; drop it on **Top level** at the bottom of the list to take it out |
+| **Click** a folder | Fold or unfold it |
+| **Right-click** a template | Insert, apply, move it to a folder, show the file in Finder/Explorer, rename it, or move it to the Trash (Recycle Bin on Windows) |
+| **Right-click** a folder | Make a folder inside it, rename it, show it, or move it to the Trash with its templates |
+| **Right-click** empty space | Make a new folder, fold or unfold all folders |
 | `↑` `↓` | Select the previous / next template |
 | `Esc` | Clear the search, or close the window |
 
@@ -407,7 +411,7 @@ Click the gear next to **Refresh** to choose:
 
 ```
 <REAPER resource path>/Data/hasy_TrackTemplates/
-└── settings.lua     your settings
+└── settings.lua     your settings and which folders are folded
 ```
 
 </details>
