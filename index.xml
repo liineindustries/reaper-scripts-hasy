@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="18cf188cbdda11c4650055c8c263827180c98a3b">
+<index version="1" name="hasy Scripts" commit="6c69d9c9a6ce3606caaa09c7eda0e9edc50a6548">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -221,6 +221,12 @@ color, reorder or delete it. Tab / Shift+Tab also cycles through folders.]]></ch
         <changelog><![CDATA[Recent projects are now listed last opened first (they were oldest first),
 and "Continue" suggests the project you opened most recently.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/18cf188cbdda11c4650055c8c263827180c98a3b/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.2.2" author="Hasy Miller" time="2026-12-07T13:31:49Z">
+        <changelog><![CDATA[Recent projects are now sorted by when you last used them. REAPER's own list
+order isn't reliable, so the dashboard notes when projects are open and
+falls back to when each was last saved. Open projects come first.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/6c69d9c9a6ce3606caaa09c7eda0e9edc50a6548/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
