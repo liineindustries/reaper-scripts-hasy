@@ -1,10 +1,10 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.0
+-- @version 0.3.1
 -- @changelog
---   The Edit groups button now sits next to Add Plugin.
---   Group tabs use a set number of rows (Settings > Group tab rows); the rest go in a "more" list you can filter.
---   The selected group always keeps a visible tab.
+--   macOS: screenshots are taken from the plugin window itself, found by a temporary unique title, and cropped from inside the window, so screen positions no longer matter.
+--   No more fallback to a screen area that could capture the Dock or REAPER's transport.
+--   Each capture run writes its steps to capture_log.txt in the data folder.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -15,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.0'
+local VERSION = '0.3.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -766,6 +766,7 @@ end
 -- Moves the plugin window to the middle of REAPER's screen and in front of
 -- other windows, so nothing covers it or pushes it off screen during the shot.
 local function bring_into_view(hwnd)
+  if IS_MAC then return end -- macOS captures the window itself, wherever it is
   if not (r.JS_Window_GetRect and r.JS_Window_Move and r.JS_Window_GetViewportFromRect) then return end
   local ok, l, t, rr, b = r.JS_Window_GetRect(hwnd)
   local ok2, ml, mt, mr, mb = r.JS_Window_GetRect(r.GetMainHwnd())
@@ -791,96 +792,146 @@ local function view_rect(hwnd)
   return l, t, rr, b
 end
 
--- macOS: find the plugin window's system window number so it can be captured
--- on its own, even if the mouse brings another window in front of it.
+-- Capture log: every step of the last capture run, to see what went wrong.
+local CAPTURE_LOG = DATA_DIR .. '/capture_log.txt'
+local function cap_log(fmt, ...)
+  local f = io.open(CAPTURE_LOG, 'a')
+  if not f then return end
+  f:write(os.date('%H:%M:%S  '), select('#', ...) > 0 and fmt:format(...) or fmt, '\n')
+  f:close()
+end
+
+-- macOS: the plugin window is captured on its own by its system window
+-- number, so whatever is in front of it (or where it is on screen) doesn't
+-- matter. To find that number, the window briefly gets a unique title.
 local FIND_WINDOW_JS = [[
 ObjC.import('CoreGraphics');
 function run(argv) {
-  var x = +argv[0], y = +argv[1], w = +argv[2], h = +argv[3], title = argv[4] || '';
-  var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
-  var best = null, bestd = 1e9;
-  list.forEach(function (win) {
-    var b = win.kCGWindowBounds;
-    if (!b || win.kCGWindowLayer < 0) return;
-    var d = Math.abs(b.X - x) + Math.abs(b.Y - y) + Math.abs(b.Width - w) + Math.abs(b.Height - h);
-    if (title !== '' && win.kCGWindowName === title) d -= 10000;
-    if (d < bestd) { bestd = d; best = win; }
-  });
-  if (!best || bestd > 120) return '';
-  var b = best.kCGWindowBounds;
-  return [best.kCGWindowNumber, b.X, b.Y, b.Width, b.Height].join(' ');
+  var token = argv[0] || '', w = +argv[1], h = +argv[2];
+  var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)));
+  var size_match = null, size_match_hidden = null;
+  for (var i = 0; i < list.length; i++) {
+    var win = list[i], b = win.kCGWindowBounds;
+    if (!b || win.kCGWindowLayer !== 0) continue;
+    if (token !== '' && win.kCGWindowName === token)
+      return [win.kCGWindowNumber, b.Width, b.Height, 'name'].join(' ');
+    // window titles can't be read without Screen Recording permission:
+    // then take REAPER's frontmost window of the right size (visible ones first)
+    if (String(win.kCGWindowOwnerName).indexOf('REAPER') >= 0
+        && Math.abs(b.Width - w) <= 2 && b.Height >= h - 2 && b.Height - h <= 80) {
+      if (win.kCGWindowIsOnscreen) { if (!size_match) size_match = win; }
+      else if (!size_match_hidden) size_match_hidden = win;
+    }
+  }
+  size_match = size_match || size_match_hidden;
+  if (size_match) {
+    var sb = size_match.kCGWindowBounds;
+    return [size_match.kCGWindowNumber, sb.Width, sb.Height, 'size'].join(' ');
+  }
+  return '';
 }
 ]]
 local FIND_WINDOW_FILE = DATA_DIR .. '/find_window.js'
 
 local function shell_quote(str) return "'" .. tostring(str):gsub("'", "'\\''") .. "'" end
 
-local function mac_window_id(hwnd)
-  if not file_exists(FIND_WINDOW_FILE) then
+local function rect_size(l, t, rr, b) return math.abs(rr - l), math.abs(b - t) end
+
+-- returns window number, width and height in points
+local find_window_written = false
+
+local function capture_token() return ('PluginPickerCapture%d'):format(math.random(100000000, 999999999)) end
+
+-- token: a unique title the window already has (set a few frames earlier so
+-- macOS has passed it on); without one, it's set and restored right here
+local function mac_window_id(hwnd, token)
+  if not find_window_written then -- (re)write once per session so updates apply
     local f = io.open(FIND_WINDOW_FILE, 'w')
-    if not f then return nil end
+    if not f then cap_log('cannot write %s', FIND_WINDOW_FILE) return nil end
     f:write(FIND_WINDOW_JS)
     f:close()
+    find_window_written = true
   end
-  local ok, l, t, rr, b = r.JS_Window_GetRect(hwnd)
-  if not ok then return nil end
-  local x1, y1, x2, y2 = native_rect_to_imgui(l, t, rr, b)
-  local title = r.JS_Window_GetTitle and r.JS_Window_GetTitle(hwnd) or ''
-  local cmd = ('/usr/bin/osascript -l JavaScript %s %d %d %d %d %s 2>/dev/null'):format(
-    shell_quote(FIND_WINDOW_FILE), math.floor(x1), math.floor(y1), math.floor(x2 - x1), math.floor(y2 - y1), shell_quote(title))
+  local _, cl, ct, cr, cb = r.JS_Window_GetClientRect(hwnd)
+  local cw, ch = rect_size(cl, ct, cr, cb)
+  local old_title
+  if not token then
+    old_title = r.JS_Window_GetTitle and r.JS_Window_GetTitle(hwnd) or ''
+    token = capture_token()
+    if r.JS_Window_SetTitle then r.JS_Window_SetTitle(hwnd, token) end
+  end
+  local cmd = ('/usr/bin/osascript -l JavaScript %s %s %d %d 2>&1'):format(
+    shell_quote(FIND_WINDOW_FILE), shell_quote(token), math.floor(cw), math.floor(ch))
   local pipe = io.popen(cmd)
-  if not pipe then return nil end
-  local out = pipe:read('*a') or ''
-  pipe:close()
-  local id, wx, wy, ww, wh = out:match('^(%d+) (%S+) (%S+) (%S+) (%S+)')
+  local out = pipe and pipe:read('*a') or ''
+  if pipe then pipe:close() end
+  if old_title and r.JS_Window_SetTitle then r.JS_Window_SetTitle(hwnd, old_title) end
+  cap_log('find window (client %dx%d): %s', cw, ch, (out:gsub('%s+$', '')))
+  local id, ww, wh, how = out:match('^(%d+) (%S+) (%S+) (%a+)')
   if not id then return nil end
-  return id, tonumber(wx), tonumber(wy), tonumber(ww), tonumber(wh)
+  return id, tonumber(ww), tonumber(wh), how
 end
 
--- Captures the whole window by number, then cuts out the plugin's view
--- (x1, y1, x2, y2 in screen points).
-local function mac_capture_window(hwnd, path, x1, y1, x2, y2)
-  if not (HAS_LICE and r.JS_LICE_Blit) then return false end
-  local id, wx, wy, ww = mac_window_id(hwnd)
+-- Captures the plugin window by number, then cuts out the plugin's own view.
+-- Everything is measured inside the window: no screen positions involved.
+local function mac_capture_window(hwnd, view, path, crop_top, token)
+  if not (HAS_LICE and r.JS_LICE_Blit) then
+    cap_log('js_ReaScriptAPI image functions missing')
+    return false
+  end
+  local id, ww, wh = mac_window_id(hwnd, token)
   if not id or not ww or ww <= 0 then return false end
   local tmp = path:gsub('%.png$', '') .. '.window.png'
   os.remove(tmp)
   os.execute(('/usr/sbin/screencapture -x -o -t png -l%s %s'):format(id, shell_quote(tmp)))
   local bmp = file_exists(tmp) and r.JS_LICE_LoadPNG(tmp)
   os.remove(tmp)
-  if not bmp then return false end
+  if not bmp then
+    cap_log('screencapture of window %s gave no image (Screen Recording permission?)', id)
+    return false
+  end
   local iw, ih = r.JS_LICE_GetWidth(bmp), r.JS_LICE_GetHeight(bmp)
   local scale = iw / ww -- 2 on Retina screens
-  local ox = math.max(0, math.floor((x1 - wx) * scale + 0.5))
-  local oy = math.max(0, math.floor((y1 - wy) * scale + 0.5))
-  local cw = math.min(iw - ox, math.floor((x2 - x1) * scale + 0.5))
-  local ch = math.min(ih - oy, math.floor((y2 - y1) * scale + 0.5))
+
+  -- the window's content area sits below the title bar; the plugin view is
+  -- somewhere inside the content area (below REAPER's preset/IO bar)
+  local _, cl, ct, cr, cb = r.JS_Window_GetClientRect(hwnd)
+  local _, vl, vt, vr, vb = r.JS_Window_GetClientRect(view)
+  local cw, ch = rect_size(cl, ct, cr, cb)
+  local vw, vh = rect_size(vl, vt, vr, vb)
+  local off_x = math.min(vl, vr) - math.min(cl, cr)
+  local off_y = IS_MAC and (math.max(ct, cb) - math.max(vt, vb)) -- y points up on macOS
+    or (math.min(vt, vb) - math.min(ct, cb))
+  local title_h = math.max(0, wh - ch)
+  local ox = math.floor((off_x) * scale + 0.5)
+  local oy = math.floor((title_h + off_y + crop_top) * scale + 0.5)
+  local w = math.floor(vw * scale + 0.5)
+  local h = math.floor((vh - crop_top) * scale + 0.5)
+  cap_log('image %dx%d scale %.2f | window %gx%g content %gx%g | view %gx%g at %g,%g | title %g | crop %d,%d %dx%d',
+    iw, ih, scale, ww, wh, cw, ch, vw, vh, off_x, off_y, title_h, ox, oy, w, h)
+  ox, oy = math.max(0, ox), math.max(0, oy)
+  w, h = math.min(iw - ox, w), math.min(ih - oy, h)
   local ok = false
-  if cw >= 10 and ch >= 10 then
-    local out = r.JS_LICE_CreateBitmap(true, cw, ch)
-    r.JS_LICE_Blit(out, 0, 0, bmp, ox, oy, cw, ch, 1, 'COPY')
+  if w >= 10 and h >= 10 then
+    local out = r.JS_LICE_CreateBitmap(true, w, h)
+    r.JS_LICE_Blit(out, 0, 0, bmp, ox, oy, w, h, 1, 'COPY')
     ok = r.JS_LICE_WritePNG(path, out, false) and file_exists(path)
     r.JS_LICE_DestroyBitmap(out)
+  else
+    cap_log('crop area too small')
   end
   r.JS_LICE_DestroyBitmap(bmp)
   return ok
 end
 
-local function capture_window(hwnd, path)
+local function capture_window(hwnd, path, token)
   local view = find_plugin_view(hwnd)
   local crop = math.floor(settings.capture_crop_top)
   os.remove(path)
   if IS_MAC then
-    local _, l, t, rr, b = r.JS_Window_GetClientRect(view)
-    local x1, y1, x2, y2 = native_rect_to_imgui(l, t, rr, b)
-    local x, y = math.floor(x1), math.floor(y1 + crop)
-    local w, h = math.floor(x2 - x1), math.floor(y2 - y1 - crop)
-    if w < 10 or h < 10 then return false end
-    -- capture the plugin window itself; only if that fails, the screen area it's in
-    if not mac_capture_window(hwnd, path, x1, y1 + crop, x2, y2) then
-      os.execute(('/usr/sbin/screencapture -x -t png -R%d,%d,%d,%d "%s"'):format(x, y, w, h, path))
-    end
-    if not file_exists(path) then return false end
+    -- only the plugin window itself: never a screen area, which can show
+    -- whatever happens to be there (the Dock, REAPER's transport...)
+    if not mac_capture_window(hwnd, view, path, crop, token) then return false end
     if settings.capture_max_px > 0 then
       os.execute(('/usr/bin/sips -Z %d "%s" >/dev/null 2>&1'):format(math.floor(settings.capture_max_px), path))
     end
@@ -915,6 +966,8 @@ local function capture_start(plugins, mode)
   if #plugins == 0 then toast('Nothing to capture.') return end
   local queue = {}
   for i, p in ipairs(plugins) do queue[i] = p end
+  os.remove(CAPTURE_LOG)
+  cap_log('Plugin Picker %s on %s, %d plugin(s), %s', VERSION, OS, #queue, mode)
   cap = { queue = queue, mode = mode, total = #queue, done = 0, failed = {}, hide_frames = 0 }
 end
 
@@ -947,6 +1000,7 @@ local function capture_open_next()
   end
   r.TrackFX_Show(tr, fx, 3)
   cap.cur = { p = p, tr = tr, fx = fx, t0 = r.time_precise() }
+  cap_log('-- %s', p.name)
 end
 
 local function capture_finish()
@@ -964,6 +1018,7 @@ local function capture_finish()
 end
 
 local function capture_fail_current(reason)
+  cap_log('failed: %s', reason or '?')
   cap.failed[#cap.failed + 1] = cap.cur.p.label .. (reason and (' (' .. reason .. ')') or '')
   capture_close_current()
   cap.done = cap.done + 1
@@ -1021,6 +1076,12 @@ local function process_capture()
       cur.shooting = true
       if r.JS_Window_SetZOrder then r.JS_Window_SetZOrder(hwnd, 'TOP') end
       cap.hide_frames = 3 -- hide our status window so it can't end up in the shot
+      -- macOS: give the window a unique title now, so it can be found by name at the shot
+      if IS_MAC and r.JS_Window_SetTitle and r.JS_Window_GetTitle then
+        cur.old_title = r.JS_Window_GetTitle(hwnd)
+        cur.token = capture_token()
+        r.JS_Window_SetTitle(hwnd, cur.token)
+      end
     end
     return
   end
@@ -1030,22 +1091,29 @@ local function process_capture()
   local fname = shot_filename(cur.p)
   local path = SHOT_DIR .. '/' .. fname
   forget_image(cur.p)
-  if capture_window(hwnd, path) then
+  local captured = capture_window(hwnd, path, cur.token)
+  if cur.token then
+    r.JS_Window_SetTitle(hwnd, cur.old_title or '')
+    cur.token, cur.old_title = nil, nil
+  end
+  if captured then
     -- still blank? the interface probably hasn't finished drawing: try again shortly
     if cap.mode == 'auto' and image_looks_blank(path) and now - cur.t_win < BLANK_RETRY_TIMEOUT then
+      cap_log('image looks blank, retrying')
       cur.shooting = false
       cur.retry_at = now + 1
       return
     end
     cur.p.shot = fname
     save_lib()
+    cap_log('saved %s', fname)
     if image_looks_blank(path) then
       cap.failed[#cap.failed + 1] = cur.p.label .. ' (looks blank, try a manual capture)'
     end
     capture_close_current()
     cap.done = cap.done + 1
   else
-    capture_fail_current(IS_MAC and 'check Screen Recording permission' or nil)
+    capture_fail_current('could not capture the window, see capture_log.txt')
   end
 end
 

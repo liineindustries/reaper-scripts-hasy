@@ -108,6 +108,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 - **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
 - **js_ReaScriptAPI**: ReaPack → *ReaTeam Extensions* (needed for screenshots)
 - **macOS:** allow REAPER under **System Settings → Privacy & Security → Screen Recording** so screenshots can be captured
+- If a screenshot fails, `capture_log.txt` in the data folder (below) lists every step of the last capture
 
 ### 💾 Your data
 
