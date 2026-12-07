@@ -273,6 +273,17 @@ Templates in subfolders of your `TrackTemplates` folder are listed under the fol
 
 The window stays open when it's docked. Applying uses the first track of a multi-track template.
 
+### ⚙️ Settings
+
+Click the gear next to **Refresh** to choose:
+
+- whether the window closes after inserting or applying
+- whether applying a template keeps the track's own name
+- whether templates are grouped by folder
+- the font size and colors
+
+Settings are saved in `<REAPER resource path>/Data/hasy_TrackTemplates/settings.lua`.
+
 ### 📋 Requirements
 
 - **REAPER 7**

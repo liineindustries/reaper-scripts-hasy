@@ -1,9 +1,9 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.2
+-- @version 0.1.3
 -- @changelog
---   Drag a template onto a track to apply it to that track,
---   or onto empty space below the tracks to add it at the end.
+--   New Settings window (gear button): close after inserting, keep the track's
+--   name when applying, group by folder, font size and colors.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -16,7 +16,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.2'
+local VERSION = '0.1.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -35,14 +35,81 @@ local TEMPLATE_DIR = r.GetResourcePath() .. '/TrackTemplates'
 ------------------------------------------------------------------------
 -- Colors
 ------------------------------------------------------------------------
-local COL = {
-  accent = 0x00B8EBFF,
-  bg     = 0x101112FF,
-  panel  = 0x232428FF,
-  frame  = 0x2E2F34FF,
-  text   = 0xE6E6E6FF,
-  error  = 0xE0705AFF,
+local COL = { error = 0xE0705AFF } -- the rest is filled in from the settings every frame
+
+------------------------------------------------------------------------
+-- Settings
+------------------------------------------------------------------------
+local DATA_DIR = r.GetResourcePath() .. '/Data/hasy_TrackTemplates'
+local SETTINGS_FILE = DATA_DIR .. '/settings.lua'
+r.RecursiveCreateDirectory(DATA_DIR, 0)
+
+local function serialize(v, indent)
+  indent = indent or ''
+  local t = type(v)
+  if t == 'string' then return string.format('%q', v) end
+  if t == 'number' then
+    if math.type(v) == 'integer' then return tostring(v) end
+    return string.format('%.17g', v)
+  end
+  if t == 'boolean' then return tostring(v) end
+  if t ~= 'table' then return 'nil' end
+  local ni = indent .. '  '
+  local keys = {}
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local out = { '{\n' }
+  for _, k in ipairs(keys) do
+    out[#out + 1] = ni .. '[' .. serialize(k) .. '] = ' .. serialize(v[k], ni) .. ',\n'
+  end
+  out[#out + 1] = indent .. '}'
+  return table.concat(out)
+end
+
+local function read_table(path)
+  local f = io.open(path, 'r'); if not f then return nil end
+  local src = f:read('a'); f:close()
+  local fn = load('return ' .. src, '@' .. path, 't', {})
+  if not fn then return nil end
+  local ok, res = pcall(fn)
+  if ok and type(res) == 'table' then return res end
+end
+
+local function write_table(path, tbl)
+  local tmp = path .. '.tmp'
+  local f = io.open(tmp, 'w'); if not f then return false end
+  f:write(serialize(tbl), '\n'); f:close()
+  os.remove(path)
+  return os.rename(tmp, path)
+end
+
+local DEFAULT_COLORS = {
+  col_accent = 0x00B8EBFF,
+  col_bg     = 0x101112FF,
+  col_panel  = 0x232428FF,
+  col_frame  = 0x2E2F34FF,
+  col_text   = 0xE6E6E6FF,
 }
+
+local DEFAULT_SETTINGS = {
+  font_size = 14,
+  close_after = true,  -- close the window after inserting or applying (unless docked)
+  show_folders = true, -- group the list by subfolder
+  keep_name = false,   -- keep the track's own name when applying a template
+}
+for k, v in pairs(DEFAULT_COLORS) do DEFAULT_SETTINGS[k] = v end
+
+local settings = read_table(SETTINGS_FILE) or {}
+for k, v in pairs(DEFAULT_SETTINGS) do
+  if settings[k] == nil then settings[k] = v end
+end
+local function save_settings() write_table(SETTINGS_FILE, settings) end
+
+local function sync_colors()
+  COL.accent, COL.bg, COL.panel = settings.col_accent, settings.col_bg, settings.col_panel
+  COL.frame, COL.text = settings.col_frame, settings.col_text
+end
+sync_colors()
 
 local function with_alpha(c, a)
   return (c & 0xFFFFFF00) | math.floor(a * 255 + 0.5)
@@ -67,10 +134,10 @@ local state = {
   sel = 1,
   focus_search = true,
   scroll_to_sel = false,
+  open_settings = false,
   drag = nil,     -- template being dragged out onto a track
   win_rect = nil, -- this window, in ImGui coordinates
   toast = nil, toast_t = 0, toast_err = false,
-  font_size = 14,
 }
 
 local function toast(msg, is_err)
@@ -114,6 +181,9 @@ local function apply_filter()
       if not t.key:find(w, 1, true) then ok = false break end
     end
     if ok then list[#list + 1] = t end
+  end
+  if not settings.show_folders then
+    table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
   end
   state.list = list
   state.sel = math.max(1, math.min(state.sel, #list))
@@ -191,6 +261,10 @@ end
 
 local KEEP_FROM_TARGET = { TRACKID = true, ISBUS = true, AUXRECV = true }
 
+local function keep_line(key)
+  return KEEP_FROM_TARGET[key] or (key == 'NAME' and settings.keep_name)
+end
+
 -- Applies a template to `tracks` (default: the selected tracks).
 local function apply_template(t, tracks)
   if not tracks then
@@ -215,14 +289,14 @@ local function apply_template(t, tracks)
       -- Keep the target's identity, folder state and receives.
       for _, line in ipairs(old_body) do
         local key = line:match('^%s*(%S+)')
-        if KEEP_FROM_TARGET[key] then out[#out + 1] = line end
+        if keep_line(key) then out[#out + 1] = line end
       end
       -- The template's settings and FX, minus the lines kept from the target.
       for _, line in ipairs(tpl_body) do
         local key = line:match('^%s*(%S+)')
         if key == 'FXID' then
           out[#out + 1] = line:match('^(%s*)') .. 'FXID ' .. r.genGuid('')
-        elseif not KEEP_FROM_TARGET[key] then
+        elseif not keep_line(key) then
           out[#out + 1] = line
         end
       end
@@ -334,11 +408,12 @@ local function push_theme()
   return #colors, #vars
 end
 
-local function fs(mult) return math.floor(state.font_size * mult + 0.5) end
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
 
 -- Runs an action on a template; closes the window afterwards unless it is
--- docked or Shift is held.
+-- docked, Shift is held or closing is turned off in the settings.
 local function run(fn, t, keep_open)
+  keep_open = keep_open or not settings.close_after
   pending = function()
     fn(t)
     if not keep_open then state.open = false end
@@ -352,6 +427,83 @@ local function activate(t, mods, docked)
   else
     run(insert_template, t, keep)
   end
+end
+
+local function icon_gear(dl, cx, cy, sz, col)
+  local ro, ri = sz * 0.42, sz * 0.3
+  for i = 0, 7 do
+    local a = i * math.pi / 4
+    ImGui.DrawList_AddLine(dl, cx + math.cos(a) * ri, cy + math.sin(a) * ri,
+      cx + math.cos(a) * ro, cy + math.sin(a) * ro, col, 2.2)
+  end
+  ImGui.DrawList_AddCircle(dl, cx, cy, ri, col, 0, 1.6)
+  ImGui.DrawList_AddCircle(dl, cx, cy, sz * 0.11, col, 0, 1.3)
+end
+
+local function icon_button(id, draw, tip, size)
+  size = size or ImGui.GetFrameHeight(ctx)
+  local pressed = ImGui.InvisibleButton(ctx, id, size, size)
+  local hovered, active = ImGui.IsItemHovered(ctx), ImGui.IsItemActive(ctx)
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local dl = ImGui.GetWindowDrawList(ctx)
+  local bgc = active and with_alpha(COL.accent, 0.35) or (hovered and lighten(COL.frame, 0.08) or COL.frame)
+  ImGui.DrawList_AddRectFilled(dl, x1, y1, x1 + size, y1 + size, bgc, 6)
+  draw(dl, x1 + size / 2, y1 + size / 2, size * 0.62, hovered and COL.text or dim_text(0.75))
+  if tip and hovered then ImGui.SetTooltip(ctx, tip) end
+  return pressed
+end
+
+local function button_width(label)
+  local fpx = ImGui.GetStyleVar(ctx, ImGui.StyleVar_FramePadding)
+  return ImGui.CalcTextSize(ctx, label) + fpx * 2
+end
+
+local function draw_settings_modal()
+  if state.open_settings then
+    state.open_settings = false
+    ImGui.OpenPopup(ctx, 'Settings')
+  end
+  if not ImGui.BeginPopupModal(ctx, 'Settings', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local s = settings
+  local _, rv
+
+  ImGui.SeparatorText(ctx, 'Behavior')
+  _, s.close_after = ImGui.Checkbox(ctx, 'Close after inserting or applying', s.close_after)
+  if ImGui.IsItemHovered(ctx) then
+    ImGui.SetTooltip(ctx, 'The window always stays open while docked or when you hold Shift.')
+  end
+  _, s.keep_name = ImGui.Checkbox(ctx, "Keep the track's name when applying a template", s.keep_name)
+
+  ImGui.SeparatorText(ctx, 'List')
+  rv, s.show_folders = ImGui.Checkbox(ctx, 'Group templates by folder', s.show_folders)
+  if rv then apply_filter() end
+
+  ImGui.SeparatorText(ctx, 'Look')
+  ImGui.SetNextItemWidth(ctx, 200); _, s.font_size = ImGui.SliderInt(ctx, 'Font size', s.font_size, 11, 22)
+  local cflags = ImGui.ColorEditFlags_NoInputs
+  local color_rows = {
+    { 'col_accent', 'Accent' }, { 'col_bg', 'Background' }, { 'col_panel', 'Panels' },
+    { 'col_frame', 'Buttons / fields' }, { 'col_text', 'Text' },
+  }
+  for i, c in ipairs(color_rows) do
+    if i % 2 == 0 then ImGui.SameLine(ctx, 190) end
+    _, s[c[1]] = ImGui.ColorEdit4(ctx, c[2], s[c[1]], cflags)
+  end
+  if ImGui.Button(ctx, 'Reset colors') then
+    for k, v in pairs(DEFAULT_COLORS) do s[k] = v end
+  end
+
+  ImGui.Separator(ctx)
+  if ImGui.Button(ctx, 'Open data folder') then reveal(DATA_DIR .. '/') end
+  ImGui.SameLine(ctx)
+  ImGui.AlignTextToFramePadding(ctx)
+  ImGui.TextDisabled(ctx, SCRIPT_NAME .. ' v' .. VERSION)
+  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - button_width('Done') - 16)
+  if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
+    save_settings()
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
 end
 
 -- What's under the mouse in REAPER? nil when over this window or nowhere useful.
@@ -404,7 +556,7 @@ local function handle_drag(docked)
     local tracks = target.tracks
     pending = function()
       apply_template(t, tracks)
-      if not keep then state.open = false end
+      if not keep and settings.close_after then state.open = false end
     end
   else
     run(insert_template_at_end, t, keep)
@@ -413,7 +565,8 @@ end
 
 local function draw_search(docked)
   local refresh_w = ImGui.CalcTextSize(ctx, 'Refresh') + 20
-  ImGui.SetNextItemWidth(ctx, -(refresh_w + 8))
+  local gear_w = ImGui.GetFrameHeight(ctx)
+  ImGui.SetNextItemWidth(ctx, -(refresh_w + gear_w + 16))
   if state.focus_search then
     ImGui.SetKeyboardFocusHere(ctx)
     state.focus_search = false
@@ -427,6 +580,8 @@ local function draw_search(docked)
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, 'Refresh', refresh_w) then rescan() end
   if ImGui.IsItemHovered(ctx) then ImGui.SetTooltip(ctx, 'Scan the TrackTemplates folder again') end
+  ImGui.SameLine(ctx)
+  if icon_button('##settings', icon_gear, 'Settings') then state.open_settings = true end
 
   -- Keyboard: arrows move, Enter inserts, Escape clears or closes.
   local n = #state.list
@@ -466,7 +621,7 @@ local function draw_list(docked, h)
 
   local last_folder
   for i, t in ipairs(state.list) do
-    if t.folder ~= last_folder then
+    if settings.show_folders and t.folder ~= last_folder then
       last_folder = t.folder
       if t.folder ~= '' then
         ImGui.Dummy(ctx, 0, i > 1 and 6 or 2)
@@ -554,6 +709,7 @@ local function draw_main()
   local footer_h = ImGui.GetFrameHeight(ctx) + 8
   draw_list(docked, -footer_h)
   draw_footer(w < 560)
+  draw_settings_modal()
   handle_drag(docked)
   ImGui.End(ctx)
 end
@@ -565,7 +721,8 @@ local function frame()
     p()
     if not state.open then return end
   end
-  ImGui.PushFont(ctx, nil, state.font_size)
+  sync_colors()
+  ImGui.PushFont(ctx, nil, settings.font_size)
   local n_colors, n_vars = push_theme()
   draw_main()
   ImGui.PopStyleVar(ctx, n_vars)
@@ -587,6 +744,7 @@ rescan()
 -- Running the action again while it's open closes it (toggle).
 if r.set_action_options then r.set_action_options(1 | 4) end
 r.atexit(function()
+  save_settings()
   if r.set_action_options then r.set_action_options(8) end
 end)
 r.defer(loop)
