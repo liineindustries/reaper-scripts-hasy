@@ -1,8 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.6
+-- @version 0.2.7
 -- @changelog
---   New pin button next to the close button: a pinned picker stays open after inserting, floats on top and reopens where you left it.
+--   The pin button is replaced by a dock button: dock the picker in a REAPER docker, or float it again.
+--   Docked, the picker stays open after inserting and reopens in its docker.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.6'
+local VERSION = '0.2.7'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -120,7 +121,8 @@ local DEFAULT_SETTINGS = {
   show_type_badge = true,
   show_group_pill = true, -- small pill with the plugin's group (no pill = not grouped yet)
   close_after_insert = true,
-  pinned = false,         -- pinned: stays open and on top, reopens where you left it
+  dock_id = 0,            -- 0 = floating; negative = REAPER docker (-1 is docker 1)
+  last_dock_id = -1,      -- docker to go back to when docking again
   float_after_insert = true,
   capture_on_add = true,
   capture_delay = 1.5,   -- seconds to wait for the plugin GUI before capturing
@@ -134,6 +136,7 @@ for k, v in pairs(DEFAULT_SETTINGS) do
   if settings[k] == nil then settings[k] = v end
 end
 settings.image_fill = nil -- replaced by image_style in 0.2.0
+settings.pinned, settings.pin_x, settings.pin_y = nil, nil, nil -- pin replaced by docking in 0.2.7
 
 local function save_settings() write_table(SETTINGS_FILE, settings) end
 
@@ -414,7 +417,7 @@ local function insert_plugin(p, target, explicit)
 end
 
 local function close_after_insert(ok)
-  if ok and settings.close_after_insert and not settings.pinned and not ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) then
+  if ok and settings.close_after_insert and settings.dock_id == 0 and not ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) then
     state.open = false
   end
 end
@@ -1328,31 +1331,26 @@ local function enter_pressed_on_last_item()
     and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
 end
 
--- Pin: keeps the picker open after inserting, above other windows,
--- and reopens it where you left it.
-local function draw_pin_button(size)
-  local pinned = settings.pinned
-  if pinned then ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.28)) end
-  if ImGui.Button(ctx, '##pin', size, size) then settings.pinned = not pinned; save_settings() end
-  if pinned then ImGui.PopStyleColor(ctx) end
-  if ImGui.IsItemHovered(ctx) then
-    ImGui.SetTooltip(ctx, pinned and 'Pinned: stays open and on top. Click to unpin.'
-      or 'Pin: keep the picker open and on top')
+-- Dock button: puts the picker in a REAPER docker, or floats it again.
+-- Docked, it stays open after inserting a plugin.
+local function draw_dock_button(size)
+  local docked = settings.dock_id ~= 0
+  if docked then ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.28)) end
+  if ImGui.Button(ctx, '##dock', size, size) then
+    state.set_dock = docked and 0 or (settings.last_dock_id ~= 0 and settings.last_dock_id or -1)
   end
-  -- pin icon: round head with a needle, tilted 45 degrees
+  if docked then ImGui.PopStyleColor(ctx) end
+  if ImGui.IsItemHovered(ctx) then
+    ImGui.SetTooltip(ctx, docked and 'Undock (floating window)' or 'Dock in the REAPER docker')
+  end
+  -- icon: a window with its lower part filled (docked panel)
   local dl = ImGui.GetWindowDrawList(ctx)
   local x1, y1 = ImGui.GetItemRectMin(ctx)
-  local cx, cy = x1 + size / 2, y1 + size / 2
-  local col = pinned and settings.col_accent or with_alpha(settings.col_text, 0.7)
   local u = size / 16
-  local hx, hy = cx + 2 * u, cy - 2 * u -- head
-  ImGui.DrawList_AddLine(dl, hx - 2 * u, hy + 2 * u, cx - 4.5 * u, cy + 4.5 * u, col, 1.6 * u)
-  ImGui.DrawList_AddLine(dl, hx - 4.2 * u, hy - 0.2 * u, hx + 0.2 * u, hy + 4.2 * u, col, 1.8 * u)
-  if pinned then
-    ImGui.DrawList_AddCircleFilled(dl, hx, hy, 2.6 * u, col)
-  else
-    ImGui.DrawList_AddCircle(dl, hx, hy, 2.6 * u, col, 0, 1.4 * u)
-  end
+  local col = docked and settings.col_accent or with_alpha(settings.col_text, 0.7)
+  local l, t, rr, b = x1 + 4 * u, y1 + 4.5 * u, x1 + 12 * u, y1 + 11.5 * u
+  ImGui.DrawList_AddRect(dl, l, t, rr, b, col, 1.5 * u, 0, 1.3 * u)
+  ImGui.DrawList_AddRectFilled(dl, l, t + 4 * u, rr, b, col, 1.5 * u, ImGui.DrawFlags_RoundCornersBottom)
 end
 
 local function draw_header()
@@ -1380,7 +1378,7 @@ local function draw_header()
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
   ImGui.SameLine(ctx)
-  draw_pin_button(close_w)
+  draw_dock_button(close_w)
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, '×##close', close_w, close_w) then state.open = false end
 end
@@ -2043,8 +2041,8 @@ local function handle_keys(list, popup_was_open)
     state.scroll_to_sel = true
   end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
-    if not settings.pinned then state.open = false
-    elseif state.query ~= '' then state.query = ''; state.sel = 1 end -- pinned: Esc clears the search
+    if settings.dock_id == 0 then state.open = false
+    elseif state.query ~= '' then state.query = ''; state.sel = 1 end -- docked: Esc clears the search
     return
   end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter) then
@@ -2068,12 +2066,7 @@ local function place_window()
   ImGui.SetNextWindowSize(ctx, w, h, ImGui.Cond_Always)
   local x1, y1, x2, y2 = main_window_rect()
   local x, y
-  if settings.pinned and settings.pin_x then
-    x, y = settings.pin_x, settings.pin_y
-    ImGui.SetNextWindowPos(ctx, x, y, ImGui.Cond_Always)
-    ImGui.SetNextWindowFocus(ctx)
-    return
-  elseif settings.open_at_mouse then
+  if settings.open_at_mouse then
     local mx, my = ImGui.PointConvertNative(ctx, r.GetMousePosition())
     x, y = mx - w / 2, my - 40
   else
@@ -2085,13 +2078,17 @@ local function place_window()
   ImGui.SetNextWindowFocus(ctx)
 end
 
-local MAIN_FLAGS = ImGui.WindowFlags_NoTitleBar | ImGui.WindowFlags_NoCollapse | ImGui.WindowFlags_NoDocking
+local MAIN_FLAGS = ImGui.WindowFlags_NoTitleBar | ImGui.WindowFlags_NoCollapse
   | ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse | ImGui.WindowFlags_NoSavedSettings
 
 local function draw_main()
   if state.place_window then
     state.place_window = false
-    place_window()
+    if settings.dock_id ~= 0 then
+      state.set_dock = settings.dock_id -- reopen in the docker it was in
+    else
+      place_window()
+    end
   elseif state.apply_size then
     state.apply_size = false
     ImGui.SetNextWindowSize(ctx, settings.win_w, settings.win_h, ImGui.Cond_Always)
@@ -2100,16 +2097,30 @@ local function draw_main()
     state.refocus = false
     ImGui.SetNextWindowFocus(ctx)
   end
-  ImGui.SetNextWindowSizeConstraints(ctx, 420, 300, 1e5, 1e5)
-  local flags = MAIN_FLAGS
-  if settings.pinned and ImGui.WindowFlags_TopMost then flags = flags | ImGui.WindowFlags_TopMost end
-  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, flags)
+  if state.set_dock then
+    local id = state.set_dock
+    state.set_dock = nil
+    ImGui.SetNextWindowDockID(ctx, id)
+    if id == 0 then -- undocking: come back at the saved size, centered on REAPER
+      local x1, y1, x2, y2 = main_window_rect()
+      ImGui.SetNextWindowSize(ctx, settings.win_w, settings.win_h, ImGui.Cond_Always)
+      ImGui.SetNextWindowPos(ctx, (x1 + x2 - settings.win_w) / 2, (y1 + y2 - settings.win_h) / 2, ImGui.Cond_Always)
+    end
+  end
+  if settings.dock_id == 0 then ImGui.SetNextWindowSizeConstraints(ctx, 420, 300, 1e5, 1e5) end
+  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, MAIN_FLAGS)
+  -- remember the docker (docking can also change from REAPER's docker menu)
+  local dock_id = ImGui.IsWindowDocked(ctx) and ImGui.GetWindowDockID(ctx) or 0
+  if dock_id ~= settings.dock_id then
+    settings.dock_id = dock_id
+    if dock_id ~= 0 then settings.last_dock_id = dock_id end
+    save_settings()
+  end
   if visible then
     local win_w, win_h = ImGui.GetWindowSize(ctx)
     local wx, wy = ImGui.GetWindowPos(ctx)
     state.win_rect = { wx, wy, wx + win_w, wy + win_h }
-    if settings.pinned then settings.pin_x, settings.pin_y = wx, wy end
-    if not ImGui.IsPopupOpen(ctx, 'Settings') then settings.win_w, settings.win_h = win_w, win_h end
+    if dock_id == 0 and not ImGui.IsPopupOpen(ctx, 'Settings') then settings.win_w, settings.win_h = win_w, win_h end
 
     local popup_was_open = any_popup_open()
     local list = compute_filtered()
