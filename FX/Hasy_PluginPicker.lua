@@ -1,9 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.2
+-- @version 0.3.3
 -- @changelog
---   macOS: fixed screenshots failing because REAPER's floating plugin windows weren't found.
---   When a window can't be found, capture_log.txt lists REAPER's windows to show why.
+--   macOS: fixed screenshots of plugins whose view reports a flipped position (Melodyne...).
+--   If the plugin view's position still doesn't make sense, the whole window content is captured instead of failing.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.2'
+local VERSION = '0.3.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -908,6 +908,18 @@ local function mac_capture_window(hwnd, view, path, crop_top, token)
   local off_x = math.min(vl, vr) - math.min(cl, cr)
   local off_y = IS_MAC and (math.max(ct, cb) - math.max(vt, vb)) -- y points up on macOS
     or (math.min(vt, vb) - math.min(ct, cb))
+  -- Some plugin views (Melodyne...) report their position flipped: the "top"
+  -- is really the bottom edge. Then the view seems to stick out of the window
+  -- by its own height; shift it back.
+  if off_y > ch - vh + 2 and off_y - vh >= -2 then
+    cap_log('view position looks flipped (%g); using %g', off_y, off_y - vh)
+    off_y = off_y - vh
+  end
+  -- still outside the window: use the whole content area instead of failing
+  if off_x < -2 or off_y < -2 or off_x + vw > cw + 2 or off_y + vh > ch + 2 then
+    cap_log('view position %g,%g doesn\'t fit the window; using the whole content area', off_x, off_y)
+    off_x, off_y, vw, vh = 0, 0, cw, ch
+  end
   local title_h = math.max(0, wh - ch)
   local ox = math.floor((off_x) * scale + 0.5)
   local oy = math.floor((title_h + off_y + crop_top) * scale + 0.5)
