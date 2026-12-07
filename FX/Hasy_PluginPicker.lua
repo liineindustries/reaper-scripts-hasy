@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.5
+-- @version 0.2.6
 -- @changelog
---   Fixed: running the action again closes the picker instead of opening a second one.
+--   New pin button next to the close button: a pinned picker stays open after inserting, floats on top and reopens where you left it.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.5'
+local VERSION = '0.2.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -120,6 +120,7 @@ local DEFAULT_SETTINGS = {
   show_type_badge = true,
   show_group_pill = true, -- small pill with the plugin's group (no pill = not grouped yet)
   close_after_insert = true,
+  pinned = false,         -- pinned: stays open and on top, reopens where you left it
   float_after_insert = true,
   capture_on_add = true,
   capture_delay = 1.5,   -- seconds to wait for the plugin GUI before capturing
@@ -413,7 +414,9 @@ local function insert_plugin(p, target, explicit)
 end
 
 local function close_after_insert(ok)
-  if ok and settings.close_after_insert and not ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) then state.open = false end
+  if ok and settings.close_after_insert and not settings.pinned and not ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) then
+    state.open = false
+  end
 end
 
 local function activate_plugin(p)
@@ -1325,6 +1328,33 @@ local function enter_pressed_on_last_item()
     and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
 end
 
+-- Pin: keeps the picker open after inserting, above other windows,
+-- and reopens it where you left it.
+local function draw_pin_button(size)
+  local pinned = settings.pinned
+  if pinned then ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.28)) end
+  if ImGui.Button(ctx, '##pin', size, size) then settings.pinned = not pinned; save_settings() end
+  if pinned then ImGui.PopStyleColor(ctx) end
+  if ImGui.IsItemHovered(ctx) then
+    ImGui.SetTooltip(ctx, pinned and 'Pinned: stays open and on top. Click to unpin.'
+      or 'Pin: keep the picker open and on top')
+  end
+  -- pin icon: round head with a needle, tilted 45 degrees
+  local dl = ImGui.GetWindowDrawList(ctx)
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local cx, cy = x1 + size / 2, y1 + size / 2
+  local col = pinned and settings.col_accent or with_alpha(settings.col_text, 0.7)
+  local u = size / 16
+  local hx, hy = cx + 2 * u, cy - 2 * u -- head
+  ImGui.DrawList_AddLine(dl, hx - 2 * u, hy + 2 * u, cx - 4.5 * u, cy + 4.5 * u, col, 1.6 * u)
+  ImGui.DrawList_AddLine(dl, hx - 4.2 * u, hy - 0.2 * u, hx + 0.2 * u, hy + 4.2 * u, col, 1.8 * u)
+  if pinned then
+    ImGui.DrawList_AddCircleFilled(dl, hx, hy, 2.6 * u, col)
+  else
+    ImGui.DrawList_AddCircle(dl, hx, hy, 2.6 * u, col, 0, 1.4 * u)
+  end
+end
+
 local function draw_header()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local add_w = button_width('Add Plugin')
@@ -1337,7 +1367,7 @@ local function draw_header()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
   if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
 
-  ImGui.SetNextItemWidth(ctx, avail - add_w - close_w - sp * 2)
+  ImGui.SetNextItemWidth(ctx, avail - add_w - close_w * 2 - sp * 3)
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_FrameBorderSize, 1.5)
   ImGui.PushStyleColor(ctx, ImGui.Col_Border, settings.col_accent)
   local changed
@@ -1349,6 +1379,8 @@ local function draw_header()
 
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
+  ImGui.SameLine(ctx)
+  draw_pin_button(close_w)
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, '×##close', close_w, close_w) then state.open = false end
 end
@@ -2010,7 +2042,11 @@ local function handle_keys(list, popup_was_open)
     state.sel = math.max(1, math.min(n, state.sel + d))
     state.scroll_to_sel = true
   end
-  if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then state.open = false return end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
+    if not settings.pinned then state.open = false
+    elseif state.query ~= '' then state.query = ''; state.sel = 1 end -- pinned: Esc clears the search
+    return
+  end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter) then
     if list[state.sel] then activate_plugin(list[state.sel]) end
     return
@@ -2032,7 +2068,12 @@ local function place_window()
   ImGui.SetNextWindowSize(ctx, w, h, ImGui.Cond_Always)
   local x1, y1, x2, y2 = main_window_rect()
   local x, y
-  if settings.open_at_mouse then
+  if settings.pinned and settings.pin_x then
+    x, y = settings.pin_x, settings.pin_y
+    ImGui.SetNextWindowPos(ctx, x, y, ImGui.Cond_Always)
+    ImGui.SetNextWindowFocus(ctx)
+    return
+  elseif settings.open_at_mouse then
     local mx, my = ImGui.PointConvertNative(ctx, r.GetMousePosition())
     x, y = mx - w / 2, my - 40
   else
@@ -2060,11 +2101,14 @@ local function draw_main()
     ImGui.SetNextWindowFocus(ctx)
   end
   ImGui.SetNextWindowSizeConstraints(ctx, 420, 300, 1e5, 1e5)
-  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, MAIN_FLAGS)
+  local flags = MAIN_FLAGS
+  if settings.pinned and ImGui.WindowFlags_TopMost then flags = flags | ImGui.WindowFlags_TopMost end
+  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, flags)
   if visible then
     local win_w, win_h = ImGui.GetWindowSize(ctx)
     local wx, wy = ImGui.GetWindowPos(ctx)
     state.win_rect = { wx, wy, wx + win_w, wy + win_h }
+    if settings.pinned then settings.pin_x, settings.pin_y = wx, wy end
     if not ImGui.IsPopupOpen(ctx, 'Settings') then settings.win_w, settings.win_h = win_w, win_h end
 
     local popup_was_open = any_popup_open()

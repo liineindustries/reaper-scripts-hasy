@@ -80,6 +80,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | **Drag** a tile onto a group tab | Add it to the group, or remove it if it's already there (red outline) |
 | **Cmd/Ctrl + drag** a tile | Reorder tiles |
 | **Drag** a group tab | Reorder groups |
+| **Pin** button (next to ×) | Keep the picker open and on top; it reopens where you left it |
 | **Right-click** a tile | Groups, rename, capture screenshot, set image from file, remove |
 
 ### ⌨️ Keyboard
@@ -91,7 +92,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | `←` `→` `↑` `↓` | Move the selection |
 | `Enter` | Insert the selected plugin |
 | `Tab` / `Shift+Tab` | Next / previous group |
-| `Esc` | Close |
+| `Esc` | Close (when pinned: clear the search) |
 
 ### ⚙️ Settings
 
