@@ -1,10 +1,9 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.2
+-- @version 0.2.3
 -- @changelog
---   Recent projects are now sorted by when you last used them. REAPER's own list
---   order isn't reliable, so the dashboard notes when projects are open and
---   falls back to when each was last saved. Open projects come first.
+--   New default colors: accent #00B8EB, background #101112.
+--   Colors you already set in the settings are kept.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -16,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.2'
+local VERSION = '0.2.3'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -92,8 +91,8 @@ end
 -- Settings & library
 ------------------------------------------------------------------------
 local DEFAULT_COLORS = {
-  col_accent = 0x2EC4A6FF,
-  col_bg     = 0x1B1C1FFF,
+  col_accent = 0x00B8EBFF,
+  col_bg     = 0x101112FF,
   col_panel  = 0x232428FF,
   col_frame  = 0x2E2F34FF,
   col_text   = 0xE6E6E6FF,

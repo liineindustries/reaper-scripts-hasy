@@ -1,8 +1,9 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.0
+-- @version 0.1.1
 -- @changelog
---   First release.
+--   New default colors: accent #00B8EB, background #101112.
+--   Colors you already set in the settings are kept.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -14,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.0'
+local VERSION = '0.1.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -34,8 +35,8 @@ local TEMPLATE_DIR = r.GetResourcePath() .. '/TrackTemplates'
 -- Colors
 ------------------------------------------------------------------------
 local COL = {
-  accent = 0x2EC4A6FF,
-  bg     = 0x1B1C1FFF,
+  accent = 0x00B8EBFF,
+  bg     = 0x101112FF,
   panel  = 0x232428FF,
   frame  = 0x2E2F34FF,
   text   = 0xE6E6E6FF,

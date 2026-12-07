@@ -1,9 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.3
+-- @version 0.3.4
 -- @changelog
---   macOS: fixed screenshots of plugins whose view reports a flipped position (Melodyne...).
---   If the plugin view's position still doesn't make sense, the whole window content is captured instead of failing.
+--   New default colors: accent #00B8EB, background #101112.
+--   Colors you already set in the settings are kept.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.3'
+local VERSION = '0.3.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -101,8 +101,8 @@ end
 -- Settings
 ------------------------------------------------------------------------
 local DEFAULT_COLORS = {
-  col_accent     = 0x2EC4A6FF,
-  col_bg         = 0x1E1F22FA,
+  col_accent     = 0x00B8EBFF,
+  col_bg         = 0x101112FF,
   col_frame      = 0x2C2D31FF,
   col_tile       = 0x2A2B2FFF,
   col_tile_hover = 0x36383DFF,

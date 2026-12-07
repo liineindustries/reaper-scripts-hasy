@@ -1,8 +1,9 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.8
+-- @version 0.1.9
 -- @changelog
---   Fixed a possible "Calling End() too many times" error when the window opens or is docked.
+--   New default colors: accent #00B8EB, background #101112.
+--   Colors you already set in the settings are kept.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.8'
+local VERSION = '0.1.9'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -92,8 +93,8 @@ end
 -- Settings
 ------------------------------------------------------------------------
 local DEFAULT_COLORS = {
-  col_accent = 0x2EC4A6FF,
-  col_bg     = 0x1B1C1FFF,
+  col_accent = 0x00B8EBFF,
+  col_bg     = 0x101112FF,
   col_panel  = 0x232428FF,
   col_frame  = 0x2E2F34FF,
   col_text   = 0xE6E6E6FF,
