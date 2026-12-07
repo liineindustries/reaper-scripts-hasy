@@ -1,8 +1,8 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.4
+-- @version 0.1.5
 -- @changelog
---   The footer now says "Created by Hasy Miller", like the other scripts.
+--   Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.4'
+local VERSION = '0.1.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2072,8 +2072,8 @@ local function draw_main()
     draw_footer()
     draw_settings_modal()
     handle_keys(popup_was_open)
+    ImGui.End(ctx) -- ReaImGui: End only when Begin returned true (a hidden docker returns false)
   end
-  ImGui.End(ctx)
 end
 
 local function frame()

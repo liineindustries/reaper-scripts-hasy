@@ -1,8 +1,8 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.6
+-- @version 0.1.7
 -- @changelog
---   The preview panel only appears while an audio file is selected; otherwise the list uses the full height.
+--   Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.6'
+local VERSION = '0.1.7'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2079,8 +2079,8 @@ local function draw_main()
     draw_settings_modal()
     handle_drag()
     handle_keys(popup_was_open)
+    ImGui.End(ctx) -- ReaImGui: End only when Begin returned true (a hidden docker returns false)
   end
-  ImGui.End(ctx)
 end
 
 -- Loads length/format/size for visible rows first, then (when sorting by one of
