@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="fcbbc62bf04ed40c947ecaf11a4944fbd5fe8be7">
+<index version="1" name="hasy Scripts" commit="18cf188cbdda11c4650055c8c263827180c98a3b">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -216,6 +216,11 @@ Add projects by dragging them onto a folder, from the right-click menu
 or with the Folder picker in the details. Right-click a folder to rename,
 color, reorder or delete it. Tab / Shift+Tab also cycles through folders.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/fcbbc62bf04ed40c947ecaf11a4944fbd5fe8be7/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.2.1" author="Hasy Miller" time="2026-12-07T13:21:32Z">
+        <changelog><![CDATA[Recent projects are now listed last opened first (they were oldest first),
+and "Continue" suggests the project you opened most recently.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/18cf188cbdda11c4650055c8c263827180c98a3b/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
