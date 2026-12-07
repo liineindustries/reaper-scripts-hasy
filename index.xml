@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="da302e1e2ee96cbf9755f4eb9eb8ac3143c603c0">
+<index version="1" name="hasy Scripts" commit="887c8ed590bdce1522a05d55c2dcc50dc2fb7662">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -68,6 +68,11 @@ More reliable captures: the plugin window is centered on screen and brought to t
       <version name="0.2.6" author="Hasy Miller" time="2026-12-07T00:36:03Z">
         <changelog><![CDATA[New pin button next to the close button: a pinned picker stays open after inserting, floats on top and reopens where you left it.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/da302e1e2ee96cbf9755f4eb9eb8ac3143c603c0/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.2.7" author="Hasy Miller" time="2026-12-07T00:39:22Z">
+        <changelog><![CDATA[The pin button is replaced by a dock button: dock the picker in a REAPER docker, or float it again.
+Docked, the picker stays open after inserting and reopens in its docker.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/887c8ed590bdce1522a05d55c2dcc50dc2fb7662/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
