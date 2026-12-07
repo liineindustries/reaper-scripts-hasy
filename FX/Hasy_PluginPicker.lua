@@ -1,9 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.8
+-- @version 0.2.9
 -- @changelog
---   Fixed the "Calling End() too many times" error when the picker is docked.
---   The picker now has a regular title bar like the other Hasy scripts: drag it onto a docker (or right-click it) to dock.
+--   Fixed: the picker could fail to open with "Calling End() too many times".
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.8'
+local VERSION = '0.2.9'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1572,7 +1571,7 @@ local function draw_grid(list, height)
       end
     end
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
 end
 
 local function draw_footer(n_shown)
@@ -1717,8 +1716,8 @@ local function draw_add_modal(win_w, win_h)
           end
         end
       end
+      ImGui.EndChild(ctx) -- ReaImGui: only when BeginChild returned true
     end
-    ImGui.EndChild(ctx)
 
     if state.add_sel and not lib_index[state.add_sel]
       and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter)) then

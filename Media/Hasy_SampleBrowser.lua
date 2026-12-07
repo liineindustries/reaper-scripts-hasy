@@ -1,8 +1,8 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.7
+-- @version 0.1.8
 -- @changelog
---   Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.
+--   Fixed a possible "Calling End() too many times" error when the window opens or is docked.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.7'
+local VERSION = '0.1.8'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1201,7 +1201,7 @@ local function draw_sidebar(w, h)
 
     ImGui.PopStyleVar(ctx, 2)
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
   accept_folder_drop()
 end
 
@@ -1757,7 +1757,7 @@ local function draw_preview_panel(h)
     end
     ImGui.EndDisabled(ctx)
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
 end
 
 ------------------------------------------------------------------------
@@ -1855,7 +1855,7 @@ local function draw_empty_state(h)
     ImGui.PopStyleColor(ctx, 3)
     centered('or drag folders here from ' .. FILE_MANAGER, by + ImGui.GetFrameHeight(ctx) + 10, dim_text(0.35))
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
   accept_folder_drop()
 end
 
@@ -2070,8 +2070,8 @@ local function draw_main()
         else
           draw_table(ch)
         end
+        ImGui.EndChild(ctx) -- ReaImGui: only when BeginChild returned true
       end
-      ImGui.EndChild(ctx)
     end
     draw_footer()
 

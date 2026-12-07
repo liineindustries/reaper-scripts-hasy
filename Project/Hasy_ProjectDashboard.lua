@@ -1,8 +1,8 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.5
+-- @version 0.1.6
 -- @changelog
---   Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.
+--   Fixed a possible "Calling End() too many times" error when the window opens or is docked.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.5'
+local VERSION = '0.1.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1294,7 +1294,7 @@ local function draw_row(e, i, selected)
 end
 
 local function draw_list(w, h)
-  if not ImGui.BeginChild(ctx, '##list', w, h) then ImGui.EndChild(ctx) return end
+  if not ImGui.BeginChild(ctx, '##list', w, h) then return end
   local list = state.list
   local sel = state.sel[view()]
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 0, 2)
@@ -1487,7 +1487,7 @@ local function draw_inspector(w, h, compact)
       ImGui.TextColored(ctx, dim_text(0.45), 'Select a project to see its details.')
     end
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
 end
 
 -- "Pick up where you left off": the newest recent project that isn't the one in front.
@@ -1544,8 +1544,8 @@ local function draw_resume(w)
       ImGui.SetCursorPosY(ctx, sy + (cover - ImGui.GetFrameHeight(ctx)) / 2)
       if primary_button(btn) then later(open_project, e.path) end
     end
+    ImGui.EndChild(ctx) -- ReaImGui: only when BeginChild returned true
   end
-  ImGui.EndChild(ctx)
   ImGui.PopStyleVar(ctx)
   ImGui.PopStyleColor(ctx)
   return h
@@ -1630,7 +1630,7 @@ local function draw_sidebar(w, h)
     local bw = ImGui.GetContentRegionAvail(ctx)
     if ImGui.Button(ctx, 'Settings', bw) then state.open_settings = true end
   end
-  ImGui.EndChild(ctx)
+  if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
 end
 
 local SORTS = {
@@ -1779,7 +1779,7 @@ local function draw_new_page(w, h)
   if not f then state.page = 'browse' return end
   local fw = math.min(w, 540)
   local pad = math.max(0, (w - fw) / 2)
-  if not ImGui.BeginChild(ctx, '##newpage', w, h) then ImGui.EndChild(ctx) return end
+  if not ImGui.BeginChild(ctx, '##newpage', w, h) then return end
   ImGui.Indent(ctx, pad)
   ImGui.Dummy(ctx, 0, state.compact and 0 or 10)
   if link_button('←  Back to dashboard') then state.page = 'browse' end
@@ -2065,8 +2065,8 @@ local function draw_main()
           ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse) then
         local iw, ih = ImGui.GetContentRegionAvail(ctx)
         if state.page == 'new' then draw_new_page(iw, ih) else draw_browse(iw, ih) end
+        ImGui.EndChild(ctx) -- ReaImGui: only when BeginChild returned true
       end
-      ImGui.EndChild(ctx)
       ImGui.PopStyleVar(ctx)
     end
     draw_footer()
