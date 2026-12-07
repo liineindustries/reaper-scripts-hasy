@@ -1,15 +1,75 @@
 <div align="center">
 
+<a id="top"></a>
+
 # Hasy Miller's REAPER Scripts
 
-ReaScripts for [REAPER](https://www.reaper.fm), by Hasy Miller.
-Install and update them with [ReaPack](https://reapack.com).
+**Fast, visual tools for everyday work in [REAPER](https://www.reaper.fm).**
+Pick plugins by sight, browse samples, start projects and add track templates without digging through menus.
 
-![REAPER 7](https://img.shields.io/badge/REAPER-7.x-2EC4A6?style=flat-square)
-![ReaPack](https://img.shields.io/badge/install%20with-ReaPack-2EC4A6?style=flat-square)
-![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square)
+![REAPER 7](https://img.shields.io/badge/REAPER-7.x-00B8EB?style=for-the-badge&labelColor=101112)
+![ReaPack](https://img.shields.io/badge/install%20with-ReaPack-00B8EB?style=for-the-badge&labelColor=101112)
+![ReaImGui](https://img.shields.io/badge/built%20with-ReaImGui-00B8EB?style=for-the-badge&labelColor=101112)
+![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-2A2B2F?style=for-the-badge&labelColor=101112)
+
+[**Install**](#install) · [**Scripts**](#scripts) · [**Plugin Picker**](#plugin-picker) · [**Sample Browser**](#sample-browser) · [**Project Dashboard**](#project-dashboard) · [**Track Templates**](#track-templates)
 
 </div>
+
+---
+
+<a id="scripts"></a>
+
+## 🧰 The scripts
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎛️ <a href="#plugin-picker">Plugin Picker</a></h3>
+      <sub><b>FX</b></sub>
+      <p>A visual plugin browser. Every plugin gets a screenshot, so you spot it in a grid instead of reading a list.</p>
+      <sub>Screenshots · Groups · Search · Drag & drop · Take FX</sub>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎧 <a href="#sample-browser">Sample Browser</a></h3>
+      <sub><b>Media</b></sub>
+      <p>Your sample folders in one place, with a folder tree, search, a waveform preview and drag & drop onto tracks.</p>
+      <sub>Folder tree · Waveform · Favorites · Recent · Dockable</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🗂️ <a href="#project-dashboard">Project Dashboard</a></h3>
+      <sub><b>Project</b></sub>
+      <p>A start screen with your recent projects, cover art, pins and folders, plus a quick form for new projects from templates.</p>
+      <sub>Continue · Pins · Folders · Cover art · New project</sub>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧩 <a href="#track-templates">Track Templates</a></h3>
+      <sub><b>Track</b></sub>
+      <p>A small, searchable list of your track templates. Insert one below the selected track, or drag it onto a track to apply it.</p>
+      <sub>Search · Insert · Drag to apply · Settings</sub>
+    </td>
+  </tr>
+</table>
+
+### What they have in common
+
+- 🎨 **One look.** The same dark theme with a cyan accent (`#00B8EB` on `#101112`) across all four.
+- ⌨️ **Keyboard friendly.** Give each one a shortcut, then search, move with the arrow keys and press `Enter`.
+- 🪟 **Dock or float.** Every window can live in a REAPER docker or float on its own.
+- 💾 **Your data is safe.** Settings and libraries are saved in REAPER's `Data` folder, outside the scripts, so updates keep them.
+
+### Requirements at a glance
+
+| | REAPER 7 | [ReaImGui 0.10+](#install) | [js_ReaScriptAPI](#install) | [SWS](https://www.sws-extension.org) |
+| --- | :-: | :-: | :-: | :-: |
+| 🎛️ Plugin Picker | ✅ | ✅ | ✅ for screenshots | — |
+| 🎧 Sample Browser | ✅ | ✅ | ➕ folder picker | ✅ for preview |
+| 🗂️ Project Dashboard | ✅ | ✅ | ➕ folder picker | — |
+| 🧩 Track Templates | ✅ | ✅ | — | — |
+
+<sub>✅ required · ➕ optional · ReaImGui and js_ReaScriptAPI install from ReaPack → <i>ReaTeam Extensions</i>.</sub>
 
 ---
 
@@ -25,17 +85,11 @@ Install and update them with [ReaPack](https://reapack.com).
    ```
 
 3. Open **Extensions → ReaPack → Browse packages**, search for **Hasy**, and install what you want.
+4. Make sure **ReaImGui** (and **js_ReaScriptAPI** if you want it) are installed from *ReaTeam Extensions*.
+5. In **Actions**, find the script (e.g. **Script: Hasy_PluginPicker.lua**) and give it a shortcut or toolbar button.
 
-To get updates later, run **Extensions → ReaPack → Synchronize packages**.
-
-## 🧰 Scripts
-
-| | Script | Category | What it does |
-| :-: | --- | --- | --- |
-| 🎛️ | [**Plugin Picker**](#plugin-picker) | FX | A fast, visual plugin browser with screenshots, groups and drag & drop |
-| 🎧 | [**Sample Browser**](#sample-browser) | Media | A tidy sample library with a folder tree, search, waveform preview and drag & drop |
-| 🗂️ | [**Project Dashboard**](#project-dashboard) | Project | A start screen with your recent projects, pins, templates and a quick new-project form |
-| 🧩 | [**Track Templates**](#track-templates) | Track | A searchable list of your track templates: insert one, or drag it onto a track to apply it |
+> [!TIP]
+> To get updates later, run **Extensions → ReaPack → Synchronize packages**.
 
 ---
 
@@ -68,7 +122,8 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 3. Click **Add Plugin**, then double-click a plugin (or select it and click **Add**). The list closes and its screenshot is taken automatically.
    Hold **Shift** or **Cmd/Ctrl** to add several at once. To take one out, select it and click **Remove**.
 
-### 🖱️ Mouse
+<details>
+<summary><b>🖱️ Mouse</b></summary>
 
 | Action | Result |
 | --- | --- |
@@ -84,7 +139,10 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | **Drag the title bar** onto a docker | Dock the picker (or right-click the title bar to pick a docker or undock). Docked, it stays open after inserting and reopens in the docker |
 | **Right-click** a tile | Groups, rename, capture screenshot, set image from file, remove |
 
-### ⌨️ Keyboard
+</details>
+
+<details>
+<summary><b>⌨️ Keyboard</b></summary>
 
 | Key | Result |
 | --- | --- |
@@ -95,7 +153,10 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | `Tab` / `Shift+Tab` | Next / previous group |
 | `Esc` | Close (when docked: clear the search) |
 
-### ⚙️ Settings
+</details>
+
+<details>
+<summary><b>⚙️ Settings</b></summary>
 
 - **Grid:** group tab rows (extra groups go in a *more* list), minimum tile width, image height, spacing, label lines, font size, image style (whole image on a blurred background, or cropped to fill), type badge (VST3, AU…), group pill
 - **Window:** size, and whether it opens at the mouse or centered
@@ -103,7 +164,10 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 - **Screenshots:** capture delay, maximum image size, top crop, capture missing or recapture all
 - **Colors:** accent, background, buttons, tiles and text
 
-### 📋 Requirements
+</details>
+
+<details>
+<summary><b>📋 Requirements</b></summary>
 
 - **REAPER 7**
 - **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
@@ -111,7 +175,10 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 - **macOS:** allow REAPER under **System Settings → Privacy & Security → Screen Recording** so screenshots can be captured
 - If a screenshot fails, `capture_log.txt` in the data folder (below) lists every step of the last capture
 
-### 💾 Your data
+</details>
+
+<details>
+<summary><b>💾 Your data</b></summary>
 
 Your plugin list, groups and screenshots are saved in:
 
@@ -123,6 +190,10 @@ Your plugin list, groups and screenshots are saved in:
 ```
 
 They're stored outside the script, so updating or reinstalling keeps them.
+
+</details>
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
 
 ---
 
@@ -143,7 +214,7 @@ Your sample folders, organized. Add the folders where you keep your samples once
 | 📋 **Details** | Length, sample rate, channels and size in sortable columns. Right-click the header to hide columns. |
 | ⭐ **Favorites & recent** | Star samples to collect them, and find the ones you used lately in *Recently used*. |
 | 🖱️ **Drag & drop** | Drag a sample onto a track at the mouse position, or onto a track header to insert it at the edit cursor. |
-| 🪟 **Dockable** | Dock it in any REAPER docker, or keep it floating. |
+| 🪟 **Dockable** | Dock it in any REAPER docker, or keep it floating. Works well tall and narrow. |
 
 ### 🚀 Getting started
 
@@ -151,7 +222,8 @@ Your sample folders, organized. Add the folders where you keep your samples once
 2. In **Actions**, find **Script: Hasy_SampleBrowser.lua** and give it a shortcut or toolbar button.
 3. Click **Add sample folder** and pick a folder with samples.
 
-### ⌨️ Keyboard
+<details>
+<summary><b>⌨️ Keyboard</b></summary>
 
 | Key | Result |
 | --- | --- |
@@ -163,22 +235,33 @@ Your sample folders, organized. Add the folders where you keep your samples once
 | `Cmd/Ctrl+F` | Search |
 | `Esc` | Clear the search, or stop playback |
 
-### 📋 Requirements
+</details>
+
+<details>
+<summary><b>📋 Requirements</b></summary>
 
 - **REAPER 7**
 - **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
 - **SWS extension**: needed to preview samples ([sws-extension.org](https://www.sws-extension.org))
 - **js_ReaScriptAPI** (optional): native folder picker
 
-> REAPER may create `.reapeaks` files next to your samples when it draws waveforms. To keep your sample folders clean, set an **alternate peak cache path** in REAPER's Preferences and enable **Store all peak caches (.reapeaks) in alternate path**.
+</details>
 
-### 💾 Your data
+<details>
+<summary><b>💾 Your data</b></summary>
 
 ```
 <REAPER resource path>/Data/hasy_SampleBrowser/
 ├── library.lua      your folders, favorites and recently used samples
 └── settings.lua     your settings
 ```
+
+</details>
+
+> [!NOTE]
+> REAPER may create `.reapeaks` files next to your samples when it draws waveforms. To keep your sample folders clean, set an **alternate peak cache path** in REAPER's Preferences and enable **Store all peak caches (.reapeaks) in alternate path**.
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
 
 ---
 
@@ -193,7 +276,7 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | | |
 | --- | --- |
 | ⏯️ **Pick up where you left off** | The project you had open last sits at the top, with a **Continue** button. |
-| 🕘 **Recent projects** | Read straight from REAPER's recent list. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. Projects whose file is gone can be hidden with **Hide missing**. |
+| 🕘 **Recent projects** | Sorted by when you last used them, with open projects first. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. Projects whose file is gone can be hidden with **Hide missing**. |
 | 📌 **Pinned** | Pin the projects you're working on so they never drop off the recent list. |
 | 📁 **Folders** | Group projects into your own folders (by client, album, stage…) in the sidebar. A project lives in one folder and stays there even after it drops off REAPER's recent list. Folders only exist in the dashboard: nothing is moved or renamed on disk. Rename, color, reorder or delete them with a right-click. |
 | 🖼️ **Cover art** | Click a project's cover (or **Add cover image…**) to pick a PNG or JPG, or drag an image from Finder/Explorer onto the cover or the project's row. A `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder is used automatically. Projects without art get a plain grey cover. |
@@ -210,7 +293,8 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
    Running it again closes it.
 3. To see it every time REAPER starts, add the action to your startup actions (SWS: **Extensions → Startup actions**).
 
-### 🖱️ Mouse & ⌨️ keyboard
+<details>
+<summary><b>🖱️ Mouse & ⌨️ keyboard</b></summary>
 
 | Action | Result |
 | --- | --- |
@@ -226,13 +310,19 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | `Cmd/Ctrl+O` | Open a project file |
 | `Esc` | Clear the search, or leave the new-project page |
 
-### 📋 Requirements
+</details>
+
+<details>
+<summary><b>📋 Requirements</b></summary>
 
 - **REAPER 7**
 - **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
 - **js_ReaScriptAPI** (optional): native folder picker for new projects
 
-### 💾 Your data
+</details>
+
+<details>
+<summary><b>💾 Your data</b></summary>
 
 ```
 <REAPER resource path>/Data/hasy_ProjectDashboard/
@@ -243,6 +333,10 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 
 Removing a project from the list doesn't touch the file. It comes back on its own once you save it again.
 
+</details>
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
 ---
 
 <a id="track-templates"></a>
@@ -250,7 +344,18 @@ Removing a project from the list doesn't touch the file. It comes back on its ow
 ## 🧩 Track Templates
 
 Find a track template by typing a few letters and add it with a double-click.
-Templates in subfolders of your `TrackTemplates` folder are listed under the folder's name.
+
+### ✨ Features
+
+| | |
+| --- | --- |
+| 🔎 **Search** | Type a few letters to filter your templates. |
+| ➕ **Insert** | Add the template below the selected track. |
+| 🔁 **Apply** | Replace the FX, settings and name of the selected tracks with the template's, keeping their items, the sends to them and their folder position. |
+| 🖱️ **Drag & drop** | Drag a template onto a track to apply it there, or below the last track to add it at the end of the project. |
+| ⚙️ **Settings** | Close after inserting, keep the track's name when applying, group by folder, font size and colors. |
+| 🗂️ **Subfolders** | Templates in subfolders of your `TrackTemplates` folder are listed under the folder's name. |
+| 🪟 **Dockable** | Docked, the window stays open after inserting. |
 
 ### 🚀 Getting started
 
@@ -258,12 +363,13 @@ Templates in subfolders of your `TrackTemplates` folder are listed under the fol
 2. In **Actions**, find **Script: Hasy_TrackTemplates.lua** and give it a shortcut.
    Pressing the shortcut again closes the window.
 
-### 🖱️ Mouse & keyboard
+<details>
+<summary><b>🖱️ Mouse & ⌨️ keyboard</b></summary>
 
 | Action | Result |
 | --- | --- |
 | **Double-click** / `Enter` | Insert the template below the selected track |
-| **Opt/Alt + double-click** / `Opt/Alt+Enter` | Apply it to the selected tracks: their FX, settings and name are replaced, their items, sends to them and folder position are kept |
+| **Opt/Alt + double-click** / `Opt/Alt+Enter` | Apply it to the selected tracks |
 | **Drag** a template onto a track | Apply it to that track (or to all selected tracks, if you drop it on one of them) |
 | **Drag** a template below the last track | Insert it at the end of the project |
 | **Shift** + any of the above | Do it and keep the window open |
@@ -271,9 +377,12 @@ Templates in subfolders of your `TrackTemplates` folder are listed under the fol
 | `↑` `↓` | Select the previous / next template |
 | `Esc` | Clear the search, or close the window |
 
-The window stays open when it's docked. Applying uses the first track of a multi-track template.
+Applying uses the first track of a multi-track template.
 
-### ⚙️ Settings
+</details>
+
+<details>
+<summary><b>⚙️ Settings</b></summary>
 
 Click the gear next to **Refresh** to choose:
 
@@ -282,12 +391,27 @@ Click the gear next to **Refresh** to choose:
 - whether templates are grouped by folder
 - the font size and colors
 
-Settings are saved in `<REAPER resource path>/Data/hasy_TrackTemplates/settings.lua`.
+</details>
 
-### 📋 Requirements
+<details>
+<summary><b>📋 Requirements</b></summary>
 
 - **REAPER 7**
 - **ReaImGui 0.10+**: ReaPack → *ReaTeam Extensions*
+
+</details>
+
+<details>
+<summary><b>💾 Your data</b></summary>
+
+```
+<REAPER resource path>/Data/hasy_TrackTemplates/
+└── settings.lua     your settings
+```
+
+</details>
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
 
 ---
 
@@ -305,3 +429,7 @@ Settings are saved in `<REAPER resource path>/Data/hasy_TrackTemplates/settings.
 Scripts live in category folders (`FX/`, `Items/`, …); ReaPack uses the folder name as the category.
 
 </details>
+
+<div align="center">
+<sub>Created by <b>Hasy Miller</b></sub>
+</div>
