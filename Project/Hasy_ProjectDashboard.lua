@@ -1,8 +1,12 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.1.6
+-- @version 0.2.0
 -- @changelog
---   Fixed a possible "Calling End() too many times" error when the window opens or is docked.
+--   Folders: group your projects into your own folders in the sidebar.
+--   They only exist in the dashboard - nothing is moved or renamed on disk.
+--   Add projects by dragging them onto a folder, from the right-click menu
+--   or with the Folder picker in the details. Right-click a folder to rename,
+--   color, reorder or delete it. Tab / Shift+Tab also cycles through folders.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -14,7 +18,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.1.6'
+local VERSION = '0.2.0'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -102,7 +106,7 @@ local DEFAULT_SETTINGS = {
   close_after_open = true,
   new_tab = false,         -- open projects in a new project tab
   sort = 'recent',         -- 'recent' | 'saved' | 'name'
-  view = 'recent',         -- 'recent' | 'pinned' | 'templates'
+  view = 'recent',         -- 'recent' | 'pinned' | 'templates' | 'folder:<id>'
   inspector_w = 270,
   project_folder = nil,    -- where new projects go (nil: REAPER's default project path)
   hide_missing = false,    -- hide projects whose file is gone
@@ -119,6 +123,10 @@ local lib = read_table(LIB_FILE) or {}
 lib.pins = lib.pins or {}     -- paths, in the order you pinned them
 lib.hidden = lib.hidden or {} -- [path] = save time when removed from the list (comes back once saved again)
 lib.covers = lib.covers or {} -- [path] = your image, or false to ignore the image in the project folder
+-- Your own folders. They only exist here: nothing on disk is moved or renamed.
+-- { id = n, name = '...', color = 0xRRGGBBAA | nil, items = { paths, newest first } }
+lib.folders = lib.folders or {}
+lib.next_folder = lib.next_folder or 1
 local function save_lib() write_table(LIB_FILE, lib) end
 
 -- Facts read from each .rpp file, so the list fills in instantly next time.
@@ -774,6 +782,17 @@ local function icon_open(dl, cx, cy, s, col)
   ImGui.DrawList_AddLine(dl, x + 1, y + 1, x + w * 0.42, y + 1, col, 1.6)
 end
 
+local function icon_folder(dl, cx, cy, s, col, filled)
+  local w, h = s * 0.84, s * 0.6
+  local x, y = cx - w / 2, cy - h / 2 + s * 0.06
+  ImGui.DrawList_AddRectFilled(dl, x, y - s * 0.12, x + w * 0.42, y + 2, col, 2)
+  if filled then
+    ImGui.DrawList_AddRectFilled(dl, x, y, x + w, y + h, col, 2)
+  else
+    ImGui.DrawList_AddRect(dl, x, y, x + w, y + h, col, 2, 0, 1.4)
+  end
+end
+
 local function icon_button(id, draw, tip, size)
   size = size or ImGui.GetFrameHeight(ctx)
   local pressed = ImGui.InvisibleButton(ctx, id, size, size)
@@ -898,6 +917,75 @@ local function toggle_pin(path)
   else lib.pins[#lib.pins + 1] = path; toast('Pinned ' .. stem(path)) end
   save_lib()
 end
+
+-- Folders ------------------------------------------------------------
+local FOLDER_COLORS = {
+  0x2EC4A6FF, 0x4F9DEBFF, 0x9B7BF0FF, 0xE36BB0FF,
+  0xE0705AFF, 0xE8A24AFF, 0xD9CC4FFF, 0x7CC36EFF,
+}
+
+-- The folder id when `v` is a folder view, else nil.
+local function folder_view(v)
+  return v and tonumber(tostring(v):match('^folder:(%d+)$'))
+end
+
+local function find_folder(id)
+  if not id then return end
+  for i, f in ipairs(lib.folders) do
+    if f.id == id then return f, i end
+  end
+end
+
+-- The folder a project is in (a project is in one folder at most).
+local function folder_of(path)
+  local k = pkey(path)
+  for _, f in ipairs(lib.folders) do
+    for i, p in ipairs(f.items) do
+      if pkey(p) == k then return f, i end
+    end
+  end
+end
+
+-- Moves a project into folder `id`; with no id, takes it out of its folder.
+local function move_to_folder(path, id)
+  local cur, i = folder_of(path)
+  if cur and cur.id == id then return end
+  if cur then table.remove(cur.items, i) end
+  local f = find_folder(id)
+  if f then
+    table.insert(f.items, 1, path)
+    toast('Moved ' .. stem(path) .. ' to ' .. f.name)
+  elseif cur then
+    toast('Took ' .. stem(path) .. ' out of ' .. cur.name)
+  end
+  save_lib()
+end
+
+local function create_folder(name, path)
+  local f = { id = lib.next_folder, name = name, items = {} }
+  lib.next_folder = lib.next_folder + 1
+  lib.folders[#lib.folders + 1] = f
+  if path then move_to_folder(path, f.id) else save_lib(); toast('Created folder ' .. name) end
+  return f
+end
+
+local function delete_folder(id)
+  local f, i = find_folder(id)
+  if not f then return end
+  table.remove(lib.folders, i)
+  save_lib()
+  if folder_view(settings.view) == id then settings.view = 'recent' end
+  toast('Deleted folder ' .. f.name .. ' (the projects themselves are untouched)')
+end
+
+-- Opens the name box for a new folder (optionally putting `assign` in it) or a rename.
+local function ask_folder_name(id, assign)
+  local f = find_folder(id)
+  state.folder_edit = { id = f and f.id, name = f and f.name or '', assign = assign }
+  state.open_folder_popup = true
+end
+
+if folder_view(settings.view) and not find_folder(folder_view(settings.view)) then settings.view = 'recent' end
 
 local function remove_from_list(e)
   local t = info[e.path]
@@ -1089,12 +1177,18 @@ local function view() return settings.view end
 
 local function build_list()
   local v = view()
+  local fid = folder_view(v)
   local words = query_words()
   local src = {}
   if v == 'templates' then
     src = state.templates or {}
   elseif v == 'pinned' then
     for _, p in ipairs(lib.pins) do src[#src + 1] = entry_for(p) end
+  elseif fid then
+    local f = find_folder(fid)
+    if f then
+      for _, p in ipairs(f.items) do src[#src + 1] = entry_for(p) end
+    end
   else
     for _, p in ipairs(state.recent) do
       if not is_hidden(p) then src[#src + 1] = entry_for(p) end
@@ -1118,7 +1212,19 @@ local function build_list()
     end
   end
   local s = settings.sort
-  if v ~= 'templates' and s == 'saved' then
+  if fid and s == 'recent' then
+    -- in a folder: the order you last opened them in REAPER, then the rest as added
+    local rank = {}
+    for i, p in ipairs(state.recent) do
+      local k = pkey(p)
+      if not rank[k] then rank[k] = i end
+    end
+    for _, e in ipairs(list) do e._rank = rank[pkey(e.path)] or math.huge end
+    table.sort(list, function(a, b)
+      if a._rank ~= b._rank then return a._rank < b._rank end
+      return a._order < b._order
+    end)
+  elseif v ~= 'templates' and s == 'saved' then
     table.sort(list, function(a, b)
       local ta, tb = info[a.path] and info[a.path].saved or 0, info[b.path] and info[b.path].saved or 0
       if ta ~= tb then return ta > tb end
@@ -1196,6 +1302,19 @@ local function draw_context_menu(e)
     if ImGui.MenuItem(ctx, 'Open in new tab') then later(open_project, e.path, true) end
     ImGui.Separator(ctx)
     if ImGui.MenuItem(ctx, is_pinned(e.path) and 'Unpin' or 'Pin') then toggle_pin(e.path) end
+    local cur = folder_of(e.path)
+    if ImGui.BeginMenu(ctx, cur and 'Move to folder' or 'Add to folder') then
+      for _, f in ipairs(lib.folders) do
+        if ImGui.MenuItem(ctx, f.name .. '##mf' .. f.id, nil, cur == f) then move_to_folder(e.path, f.id) end
+      end
+      if #lib.folders > 0 then ImGui.Separator(ctx) end
+      if ImGui.MenuItem(ctx, 'New folder…') then ask_folder_name(nil, e.path) end
+      if cur then
+        ImGui.Separator(ctx)
+        if ImGui.MenuItem(ctx, 'Take out of "' .. cur.name .. '"') then move_to_folder(e.path, nil) end
+      end
+      ImGui.EndMenu(ctx)
+    end
   end
   if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
   if ImGui.MenuItem(ctx, 'Copy path') then ImGui.SetClipboardText(ctx, e.path) end
@@ -1236,6 +1355,12 @@ local function draw_row(e, i, selected)
     ImGui.SelectableFlags_AllowDoubleClick | ImGui.SelectableFlags_AllowOverlap, 0, row_h)
   local hovered = ImGui.IsItemHovered(ctx)
   if pressed then state.sel[view()] = e.path end
+  if not e.template and ImGui.BeginDragDropSource(ctx) then -- drag onto a folder in the sidebar
+    ImGui.SetDragDropPayload(ctx, 'HASY_PD_PROJECT', e.path)
+    ImGui.Text(ctx, e.name)
+    ImGui.TextColored(ctx, dim_text(0.5), 'Drop on a folder')
+    ImGui.EndDragDropSource(ctx)
+  end
   accept_cover_drop(e)
   if hovered and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then activate(e) end
   draw_context_menu(e)
@@ -1312,6 +1437,8 @@ local function draw_list(w, h)
     elseif settings.hide_missing and (state.n_missing or 0) > 0 and view() ~= 'templates' then
       msg = 'Every project here has a missing file, and those are hidden.\nTurn off "Hide missing" to see them.'
     elseif view() == 'pinned' then msg = 'Nothing pinned yet.\nRight-click a project, or use Pin in its details, to keep it here.'
+    elseif folder_view(view()) then
+      msg = 'This folder is empty.\nIn Recent or Pinned, right-click a project > Add to folder,\nor drag it onto this folder in the sidebar.'
     elseif view() == 'templates' then
       msg = 'No project templates yet.\nIn REAPER: File > Project templates > Save project as template…'
     else msg = 'No recent projects yet.\nOpen or create one and it shows up here.' end
@@ -1349,6 +1476,24 @@ local function draw_track_map(e, t, w, max_rows)
   ImGui.Dummy(ctx, w, rows * (lh + 3))
   if t.tracks > rows then ImGui.TextColored(ctx, dim_text(0.4), '+ ' .. plural(t.tracks - rows, 'more track')) end
   ImGui.PopFont(ctx)
+end
+
+-- Which of your folders the project is in.
+local function folder_picker(e, w)
+  local cur = folder_of(e.path)
+  ImGui.AlignTextToFramePadding(ctx)
+  ImGui.TextColored(ctx, dim_text(0.5), 'Folder')
+  ImGui.SameLine(ctx)
+  ImGui.SetNextItemWidth(ctx, math.max(60, w - (ImGui.GetCursorPosX(ctx) - ImGui.GetCursorStartPos(ctx))))
+  if ImGui.BeginCombo(ctx, '##folderpick', cur and cur.name or 'None') then
+    if ImGui.Selectable(ctx, 'None', cur == nil) then move_to_folder(e.path, nil) end
+    for _, f in ipairs(lib.folders) do
+      if ImGui.Selectable(ctx, f.name .. '##pf' .. f.id, cur == f) then move_to_folder(e.path, f.id) end
+    end
+    ImGui.Separator(ctx)
+    if ImGui.Selectable(ctx, 'New folder…') then ask_folder_name(nil, e.path) end
+    ImGui.EndCombo(ctx)
+  end
 end
 
 local function draw_details(e, w, compact)
@@ -1427,6 +1572,7 @@ local function draw_details(e, w, compact)
   end
   if not e.template then
     if link_button('Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
+    folder_picker(e, w)
   end
 
   -- facts
@@ -1577,6 +1723,49 @@ local function view_count(v)
   return n
 end
 
+-- Accepts a project dragged from the list: into folder `f`, or a new folder when f is nil.
+local function folder_drop_target(f)
+  if not ImGui.BeginDragDropTarget(ctx) then return end
+  local ok, path = ImGui.AcceptDragDropPayload(ctx, 'HASY_PD_PROJECT')
+  if ok and path and path ~= '' then
+    if f then move_to_folder(path, f.id) else ask_folder_name(nil, path) end
+  end
+  ImGui.EndDragDropTarget(ctx)
+end
+
+local function swap_folders(i, j)
+  local fl = lib.folders
+  if fl[i] and fl[j] then fl[i], fl[j] = fl[j], fl[i]; save_lib() end
+end
+
+local function draw_folder_menu(f)
+  if not ImGui.BeginPopupContextItem(ctx) then return end
+  local _, i = find_folder(f.id)
+  i = i or 0
+  if ImGui.MenuItem(ctx, 'Rename…') then ask_folder_name(f.id) end
+  if ImGui.BeginMenu(ctx, 'Color') then
+    for k, c in ipairs(FOLDER_COLORS) do
+      if (k - 1) % 4 ~= 0 then ImGui.SameLine(ctx) end
+      if ImGui.ColorButton(ctx, '##fc' .. k, c, ImGui.ColorEditFlags_NoTooltip, 22, 22) then
+        f.color = c
+        save_lib()
+      end
+    end
+    if ImGui.MenuItem(ctx, 'No color', nil, f.color == nil) then f.color = nil; save_lib() end
+    ImGui.EndMenu(ctx)
+  end
+  -- reordering waits for the next frame, so the sidebar isn't changed while it's drawn
+  if ImGui.MenuItem(ctx, 'Move up', nil, false, i > 1) then later(swap_folders, i, i - 1) end
+  if ImGui.MenuItem(ctx, 'Move down', nil, false, i < #lib.folders) then later(swap_folders, i, i + 1) end
+  ImGui.Separator(ctx)
+  if ImGui.BeginMenu(ctx, 'Delete folder') then
+    ImGui.TextDisabled(ctx, 'Only the folder goes. The projects and their files stay.')
+    if ImGui.MenuItem(ctx, 'Delete "' .. f.name .. '"') then later(delete_folder, f.id) end
+    ImGui.EndMenu(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
 local function draw_sidebar(w, h)
   ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, settings.col_panel)
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 10, 16)
@@ -1618,11 +1807,60 @@ local function draw_sidebar(w, h)
     end
     ImGui.PopStyleVar(ctx, 2)
 
-    -- bottom
-    local _, avail_h = ImGui.GetContentRegionAvail(ctx)
+    -- folders
+    ImGui.Dummy(ctx, 0, 6)
     local fh = ImGui.GetFrameHeight(ctx)
     local bottom_h = fh * 2 + 8 + lh * 2
-    if avail_h > bottom_h then ImGui.Dummy(ctx, 0, avail_h - bottom_h) end
+    local start_x = ImGui.GetCursorPosX(ctx)
+    local inner_w = ImGui.GetContentRegionAvail(ctx)
+    local plus = math.floor(fh * 0.8)
+    ImGui.SetCursorPosX(ctx, start_x + 6)
+    local hy = ImGui.GetCursorPosY(ctx)
+    ImGui.SetCursorPosY(ctx, hy + math.max(0, (plus - lh * 0.74) / 2))
+    eyebrow('Folders')
+    ImGui.SameLine(ctx, start_x + inner_w - plus)
+    ImGui.SetCursorPosY(ctx, hy)
+    if icon_button('##newfolder', icon_plus, 'New folder (or drop a project here)', plus) then ask_folder_name(nil) end
+    folder_drop_target(nil)
+    ImGui.Dummy(ctx, 0, 2)
+
+    local _, avail_h = ImGui.GetContentRegionAvail(ctx)
+    ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, 0)
+    if ImGui.BeginChild(ctx, '##folderlist', 0, math.max(row_h, avail_h - bottom_h)) then
+      ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 0, 3)
+      if #lib.folders == 0 then
+        ImGui.PushFont(ctx, nil, fs(0.8))
+        ImGui.Indent(ctx, 6)
+        ImGui.PushTextWrapPos(ctx, 0)
+        ImGui.TextColored(ctx, dim_text(0.35), 'Group projects your way. Nothing moves on disk.')
+        ImGui.PopTextWrapPos(ctx)
+        ImGui.Unindent(ctx, 6)
+        ImGui.PopFont(ctx)
+      end
+      for _, f in ipairs(lib.folders) do
+        local v = 'folder:' .. f.id
+        local on = state.page == 'browse' and view() == v
+        if ImGui.Selectable(ctx, '##navf' .. f.id, on, 0, 0, row_h) then set_view(v) end
+        folder_drop_target(f)
+        draw_folder_menu(f)
+        local dl = ImGui.GetWindowDrawList(ctx)
+        local x1, y1 = ImGui.GetItemRectMin(ctx)
+        local x2, y2 = ImGui.GetItemRectMax(ctx)
+        local cy = (y1 + y2) / 2
+        local icol = f.color or (on and lighten(settings.col_accent, 0.3) or dim_text(0.8))
+        icon_folder(dl, x1 + 16, cy, lh * 0.95, icol, on or f.color ~= nil)
+        local s = tostring(#f.items)
+        local cw = ImGui.CalcTextSize(ctx, s)
+        ImGui.DrawList_AddText(dl, x2 - cw - 10, cy - lh / 2, dim_text(0.35), s)
+        ImGui.DrawList_AddText(dl, x1 + 32, cy - lh / 2, on and settings.col_text or dim_text(0.8),
+          fit_text(f.name, math.max(10, x2 - x1 - 32 - cw - 18)))
+      end
+      ImGui.PopStyleVar(ctx)
+      ImGui.EndChild(ctx) -- ReaImGui: only when BeginChild returned true
+    end
+    ImGui.PopStyleColor(ctx)
+
+    -- bottom
     ImGui.PushFont(ctx, nil, fs(0.8))
     ImGui.TextColored(ctx, dim_text(0.35), 'Your projects.')
     ImGui.TextColored(ctx, dim_text(0.35), 'Ready when you are.')
@@ -1655,6 +1893,12 @@ local function draw_heading(w)
     templates = { 'Templates', 'Start something new from a template.' },
   }
   local t = titles[view()]
+  local f = find_folder(folder_view(view()))
+  if f then
+    t = { f.name, (#f.items == 0 and 'An empty folder.' or plural(#f.items, 'project') .. ' in this folder.')
+      .. ' Nothing here moves on disk.' }
+  end
+  t = t or titles.recent
   local b1, b2 = 'Open file…', '+  New project'
   local bw = button_width(b1) + button_width(b2) + 8
   local fit_buttons = w - bw > 220
@@ -1684,13 +1928,29 @@ end
 local function draw_compact_top(w)
   local opts = { { 'recent', 'Recent' }, { 'pinned', 'Pinned' }, { 'templates', 'Templates' } }
   local fh = ImGui.GetFrameHeight(ctx)
-  local icons_w = fh * 3 + 8 * 2
+  local icons_w = fh * 4 + 8 * 3
   local seg_w = segmented_width(opts)
   local cur = state.page == 'browse' and view() or nil
   local v = segmented('views', opts, cur)
   if v ~= cur then set_view(v) end
   local x = ImGui.GetCursorStartPos(ctx) + w - icons_w
   if seg_w + 8 <= w - icons_w then ImGui.SameLine(ctx, x) else ImGui.SetCursorPosX(ctx, x) end
+  local fid = folder_view(view())
+  if icon_button('##folders', icon_folder, 'Folders') then ImGui.OpenPopup(ctx, 'folders_menu') end
+  if fid then -- lit while a folder is shown
+    local x1, y1 = ImGui.GetItemRectMin(ctx)
+    local x2, y2 = ImGui.GetItemRectMax(ctx)
+    ImGui.DrawList_AddRect(ImGui.GetWindowDrawList(ctx), x1, y1, x2, y2, settings.col_accent, 6, 0, 1.5)
+  end
+  if ImGui.BeginPopup(ctx, 'folders_menu') then
+    for _, f in ipairs(lib.folders) do
+      if ImGui.MenuItem(ctx, f.name .. '##cf' .. f.id, tostring(#f.items), fid == f.id) then set_view('folder:' .. f.id) end
+    end
+    if #lib.folders > 0 then ImGui.Separator(ctx) end
+    if ImGui.MenuItem(ctx, 'New folder…') then ask_folder_name(nil) end
+    ImGui.EndPopup(ctx)
+  end
+  ImGui.SameLine(ctx)
   if icon_button('##new', icon_plus, 'New project') then new_form(nil) end
   ImGui.SameLine(ctx)
   if icon_button('##openfile', icon_open, 'Open a project file…') then state.want_open_file = true end
@@ -1716,7 +1976,10 @@ local function draw_browse(w, h)
 
   -- section bar: title, sort, search
   ImGui.AlignTextToFramePadding(ctx)
-  local section = ({ recent = 'Recent projects', pinned = 'Pinned projects', templates = 'Project templates' })[view()]
+  local cur_folder = find_folder(folder_view(view()))
+  local section = cur_folder and cur_folder.name
+    or ({ recent = 'Recent projects', pinned = 'Pinned projects', templates = 'Project templates' })[view()]
+    or 'Projects'
   local sorts = view() == 'templates' and { SORTS[3] } or SORTS
   local search_w = math.min(220, math.max(120, w * 0.3))
   local sort_w = (view() ~= 'templates') and segmented_width(sorts) or 0
@@ -1746,6 +2009,11 @@ local function draw_browse(w, h)
     if sort_w > 0 then sort_buttons(); ImGui.SameLine(ctx) end
     draw_search(search_w)
   else
+    if cur_folder and compact then -- no heading here, so say which folder this is
+      ImGui.PushFont(ctx, font_bold, fs(0.95))
+      ImGui.Text(ctx, fit_text(cur_folder.name, w))
+      ImGui.PopFont(ctx)
+    end
     draw_search(w)
     if sort_w > 0 then sort_buttons() end
     if show_miss then
@@ -1988,6 +2256,59 @@ local function draw_settings_modal()
   ImGui.EndPopup(ctx)
 end
 
+-- Name box for a new folder or a rename.
+local function draw_folder_modal()
+  local fe = state.folder_edit
+  if not fe then return end
+  local label = (fe.id and 'Rename folder' or 'New folder') .. '###folderpopup'
+  if state.open_folder_popup then
+    state.open_folder_popup = false
+    state.folder_focus = true
+    ImGui.OpenPopup(ctx, label)
+  end
+  if not ImGui.BeginPopupModal(ctx, label, true, ImGui.WindowFlags_AlwaysAutoResize) then
+    if not ImGui.IsPopupOpen(ctx, label) then state.folder_edit = nil end
+    return
+  end
+  if fe.assign then
+    ImGui.TextColored(ctx, dim_text(0.6), 'Puts ' .. stem(fe.assign) .. ' in the new folder.')
+  end
+  if state.folder_focus then ImGui.SetKeyboardFocusHere(ctx); state.folder_focus = false end
+  ImGui.SetNextItemWidth(ctx, 300)
+  local entered
+  entered, fe.name = ImGui.InputTextWithHint(ctx, '##foldername', 'Folder name', fe.name,
+    ImGui.InputTextFlags_EnterReturnsTrue)
+  ImGui.PushFont(ctx, nil, fs(0.8))
+  ImGui.TextColored(ctx, dim_text(0.4), 'Folders only exist in the dashboard. Nothing moves on disk.')
+  ImGui.PopFont(ctx)
+  local name = trim(fe.name or '')
+  local ok_label = fe.id and 'Rename' or 'Create'
+  ImGui.Dummy(ctx, 0, 2)
+  ImGui.SetCursorPosX(ctx, ImGui.GetWindowWidth(ctx) - button_width('Cancel') - button_width(ok_label) - 24)
+  local close = false
+  if ImGui.Button(ctx, 'Cancel') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then close = true end
+  ImGui.SameLine(ctx)
+  if name == '' then ImGui.BeginDisabled(ctx) end
+  local confirm = primary_button(ok_label) or (entered and name ~= '')
+  if name == '' then ImGui.EndDisabled(ctx) end
+  if confirm then
+    local f = find_folder(fe.id)
+    if f then
+      f.name = name
+      save_lib()
+    else
+      f = create_folder(name, fe.assign)
+      if not fe.assign then set_view('folder:' .. f.id) end
+    end
+    close = true
+  end
+  if close then
+    state.folder_edit = nil
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
 ------------------------------------------------------------------------
 -- Keyboard
 ------------------------------------------------------------------------
@@ -2025,9 +2346,12 @@ local function handle_keys(popup_was_open)
   end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) and state.query ~= '' then state.query = '' end
   if not state.search_active and ImGui.IsKeyPressed(ctx, ImGui.Key_Tab) then
-    local order = { recent = 'pinned', pinned = 'templates', templates = 'recent' }
-    local back = { recent = 'templates', pinned = 'recent', templates = 'pinned' }
-    set_view((ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) and back or order)[view()])
+    local order = { 'recent', 'pinned', 'templates' }
+    for _, f in ipairs(lib.folders) do order[#order + 1] = 'folder:' .. f.id end
+    local cur = 1
+    for k, v in ipairs(order) do if v == view() then cur = k end end
+    local step = ImGui.IsKeyDown(ctx, ImGui.Mod_Shift) and -1 or 1
+    set_view(order[(cur - 1 + step) % #order + 1])
   end
 end
 
@@ -2071,6 +2395,7 @@ local function draw_main()
     end
     draw_footer()
     draw_settings_modal()
+    draw_folder_modal()
     handle_keys(popup_was_open)
     ImGui.End(ctx) -- ReaImGui: End only when Begin returned true (a hidden docker returns false)
   end
