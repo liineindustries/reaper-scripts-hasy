@@ -1,10 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.1
+-- @version 0.3.2
 -- @changelog
---   macOS: screenshots are taken from the plugin window itself, found by a temporary unique title, and cropped from inside the window, so screen positions no longer matter.
---   No more fallback to a screen area that could capture the Dock or REAPER's transport.
---   Each capture run writes its steps to capture_log.txt in the data folder.
+--   macOS: fixed screenshots failing because REAPER's floating plugin windows weren't found.
+--   When a window can't be found, capture_log.txt lists REAPER's windows to show why.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -15,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.1'
+local VERSION = '0.3.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -812,7 +811,8 @@ function run(argv) {
   var size_match = null, size_match_hidden = null;
   for (var i = 0; i < list.length; i++) {
     var win = list[i], b = win.kCGWindowBounds;
-    if (!b || win.kCGWindowLayer !== 0) continue;
+    // REAPER's floating windows (FX windows included) sit on raised layers (1, 3...)
+    if (!b || win.kCGWindowLayer < 0 || win.kCGWindowLayer > 20) continue;
     if (token !== '' && win.kCGWindowName === token)
       return [win.kCGWindowNumber, b.Width, b.Height, 'name'].join(' ');
     // window titles can't be read without Screen Recording permission:
@@ -828,7 +828,13 @@ function run(argv) {
     var sb = size_match.kCGWindowBounds;
     return [size_match.kCGWindowNumber, sb.Width, sb.Height, 'size'].join(' ');
   }
-  return '';
+  // nothing matched: list REAPER's windows for the capture log
+  return 'none. REAPER windows: ' + list.filter(function (w) {
+    return String(w.kCGWindowOwnerName).indexOf('REAPER') >= 0 && w.kCGWindowBounds;
+  }).map(function (w) {
+    var b = w.kCGWindowBounds;
+    return '[' + (w.kCGWindowName || '') + '] ' + b.Width + 'x' + b.Height + ' layer ' + w.kCGWindowLayer;
+  }).join('; ');
 }
 ]]
 local FIND_WINDOW_FILE = DATA_DIR .. '/find_window.js'
