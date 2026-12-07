@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="aa115d9a0ffb0e194c0831eb12cc59789bd87ba4">
+<index version="1" name="hasy Scripts" commit="76d2a73230966a0757ffc9cc050dcbbbcd21010d">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -79,6 +79,10 @@ Docked, the picker stays open after inserting and reopens in its docker.]]></cha
 The picker now has a regular title bar like the other Hasy scripts: drag it onto a docker (or right-click it) to dock.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/0c5d6183d9ad044a57b9e5fe0a62b59bcbb7ee60/FX/Hasy_PluginPicker.lua</source>
       </version>
+      <version name="0.2.9" author="Hasy Miller" time="2026-12-07T01:03:37Z">
+        <changelog><![CDATA[Fixed: the picker could fail to open with "Calling End() too many times".]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/76d2a73230966a0757ffc9cc050dcbbbcd21010d/FX/Hasy_PluginPicker.lua</source>
+      </version>
     </reapack>
   </category>
   <category name="Media">
@@ -133,6 +137,10 @@ The window can now be made as narrow as 260 px.]]></changelog>
         <changelog><![CDATA[Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/aa115d9a0ffb0e194c0831eb12cc59789bd87ba4/Media/Hasy_SampleBrowser.lua</source>
       </version>
+      <version name="0.1.8" author="Hasy Miller" time="2026-12-07T01:03:37Z">
+        <changelog><![CDATA[Fixed a possible "Calling End() too many times" error when the window opens or is docked.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/76d2a73230966a0757ffc9cc050dcbbbcd21010d/Media/Hasy_SampleBrowser.lua</source>
+      </version>
     </reapack>
   </category>
   <category name="Project">
@@ -174,6 +182,10 @@ The Recent page heading now reads "My Studio".]]></changelog>
       <version name="0.1.5" author="Hasy Miller" time="2026-12-07T00:55:25Z">
         <changelog><![CDATA[Fixed the "Calling End() too many times" error when the window is docked in a hidden docker.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/aa115d9a0ffb0e194c0831eb12cc59789bd87ba4/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+      <version name="0.1.6" author="Hasy Miller" time="2026-12-07T01:03:37Z">
+        <changelog><![CDATA[Fixed a possible "Calling End() too many times" error when the window opens or is docked.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/76d2a73230966a0757ffc9cc050dcbbbcd21010d/Project/Hasy_ProjectDashboard.lua</source>
       </version>
     </reapack>
   </category>
