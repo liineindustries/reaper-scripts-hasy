@@ -1,9 +1,8 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.3
+-- @version 0.1.4
 -- @changelog
---   New Settings window (gear button): close after inserting, keep the track's
---   name when applying, group by folder, font size and colors.
+--   Right-click a template to rename it or move it to the Trash.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -16,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.3'
+local VERSION = '0.1.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -135,6 +134,8 @@ local state = {
   focus_search = true,
   scroll_to_sel = false,
   open_settings = false,
+  rename_t = nil, rename_buf = '', rename_err = nil, open_rename = false, rename_focus = false,
+  delete_t = nil, open_delete = false,
   drag = nil,     -- template being dragged out onto a track
   win_rect = nil, -- this window, in ImGui coordinates
   toast = nil, toast_t = 0, toast_err = false,
@@ -352,6 +353,52 @@ local function reveal(path)
   end
 end
 
+local function file_exists(path)
+  local f = io.open(path, 'rb')
+  if f then f:close() return true end
+  return false
+end
+
+local function sh_quote(str) return "'" .. str:gsub("'", "'\\''") .. "'" end
+
+-- Moves a file to the Trash / Recycle Bin. Never deletes it outright:
+-- if that fails, the file stays where it is.
+local function move_to_trash(path)
+  if IS_MAC then
+    local script = 'tell application "Finder" to delete (POSIX file "'
+      .. path:gsub('\\', '\\\\'):gsub('"', '\\"') .. '")'
+    os.execute('/usr/bin/osascript -e ' .. sh_quote(script) .. ' >/dev/null 2>&1')
+  elseif IS_WIN then
+    local win_path = path:gsub('/', '\\'):gsub("'", "''")
+    r.ExecProcess('powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName Microsoft.VisualBasic; '
+      .. "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('" .. win_path
+      .. "', 'OnlyErrorDialogs', 'SendToRecycleBin')\"", 15000)
+  else
+    os.execute('gio trash ' .. sh_quote(path) .. ' >/dev/null 2>&1')
+  end
+  return not file_exists(path)
+end
+
+local BAD_NAME_CHARS = '[/\\:%*%?"<>|]'
+
+-- Renames a template file in its own folder. Returns the new path, or nil and a reason.
+local function rename_template(t, new_name)
+  new_name = new_name:match('^%s*(.-)%s*$')
+  if new_name == '' then return nil, 'Enter a name.' end
+  if new_name:find(BAD_NAME_CHARS) then return nil, 'A name can\'t contain / \\ : * ? " < > |' end
+  if new_name:sub(1, 1) == '.' then return nil, 'A name can\'t start with a dot.' end
+  local dir, ext = t.path:match('^(.*)/[^/]*(%.[^.]+)$')
+  local new_path = dir .. '/' .. new_name .. ext
+  if new_path == t.path then return t.path end
+  -- A case-only rename is the same file on macOS and Windows; anything else must be free.
+  if new_path:lower() ~= t.path:lower() and file_exists(new_path) then
+    return nil, 'There is already a template called "' .. new_name .. '" in this folder.'
+  end
+  local ok, err = os.rename(t.path, new_path)
+  if not ok then return nil, 'Could not rename: ' .. tostring(err) end
+  return new_path
+end
+
 ------------------------------------------------------------------------
 -- UI
 ------------------------------------------------------------------------
@@ -506,6 +553,80 @@ local function draw_settings_modal()
   ImGui.EndPopup(ctx)
 end
 
+local function enter_pressed_on_last_item()
+  return ImGui.IsItemDeactivated(ctx)
+    and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
+end
+
+local function select_path(path)
+  for i, e in ipairs(state.list) do
+    if e.path == path then state.sel = i; state.scroll_to_sel = true return end
+  end
+end
+
+local function draw_rename_modal()
+  if state.open_rename then
+    state.open_rename = false
+    state.rename_focus = true
+    ImGui.OpenPopup(ctx, 'Rename template')
+  end
+  if not ImGui.BeginPopupModal(ctx, 'Rename template', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local t = state.rename_t
+  ImGui.TextDisabled(ctx, t and (t.folder ~= '' and t.folder .. ' / ' or '') .. t.name or '')
+  if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
+  ImGui.SetNextItemWidth(ctx, 320)
+  local changed
+  changed, state.rename_buf = ImGui.InputText(ctx, '##rename', state.rename_buf, ImGui.InputTextFlags_AutoSelectAll)
+  if changed then state.rename_err = nil end
+  local enter = enter_pressed_on_last_item()
+  if state.rename_err then ImGui.TextColored(ctx, COL.error, state.rename_err) end
+  if ImGui.Button(ctx, 'Rename') or enter then
+    local new_path, err = rename_template(t, state.rename_buf)
+    if new_path then
+      rescan()
+      select_path(new_path)
+      if new_path ~= t.path then toast('Renamed to ' .. state.rename_buf:match('^%s*(.-)%s*$')) end
+      ImGui.CloseCurrentPopup(ctx)
+    else
+      state.rename_err = err
+    end
+  end
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, 'Cancel') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
+  ImGui.EndPopup(ctx)
+end
+
+local TRASH_NAME = IS_WIN and 'Recycle Bin' or 'Trash'
+
+local function draw_delete_modal()
+  if state.open_delete then
+    state.open_delete = false
+    ImGui.OpenPopup(ctx, 'Delete template')
+  end
+  if not ImGui.BeginPopupModal(ctx, 'Delete template', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  local t = state.delete_t
+  ImGui.Text(ctx, 'Move "' .. (t and t.name or '') .. '" to the ' .. TRASH_NAME .. '?')
+  ImGui.TextDisabled(ctx, 'Tracks already in your projects are not affected.')
+  ImGui.Dummy(ctx, 0, 2)
+  ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(COL.error, 0.75))
+  ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, COL.error)
+  ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0xFFFFFFFF)
+  local yes = ImGui.Button(ctx, 'Move to ' .. TRASH_NAME)
+  ImGui.PopStyleColor(ctx, 3)
+  if yes and t then
+    if move_to_trash(t.path) then
+      toast('Moved ' .. t.name .. ' to the ' .. TRASH_NAME)
+      rescan()
+    else
+      toast('Could not move ' .. t.name .. ' to the ' .. TRASH_NAME, true)
+    end
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.SameLine(ctx)
+  if ImGui.Button(ctx, 'Cancel') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
+  ImGui.EndPopup(ctx)
+end
+
 -- What's under the mouse in REAPER? nil when over this window or nowhere useful.
 local function drop_target_under_mouse()
   local mx, my = r.GetMousePosition()
@@ -656,6 +777,15 @@ local function draw_list(docked, h)
       if ImGui.MenuItem(ctx, 'Apply to selected tracks', nil, false, has_sel) then run(apply_template, t, docked) end
       ImGui.Separator(ctx)
       if ImGui.MenuItem(ctx, 'Show in ' .. FILE_MANAGER) then reveal(t.path) end
+      ImGui.Separator(ctx)
+      if ImGui.MenuItem(ctx, 'Rename…') then
+        state.rename_t, state.rename_buf, state.rename_err = t, t.name, nil
+        state.open_rename = true
+      end
+      if ImGui.MenuItem(ctx, 'Move to ' .. TRASH_NAME .. '…') then
+        state.delete_t = t
+        state.open_delete = true
+      end
       ImGui.EndPopup(ctx)
     end
     ImGui.PopID(ctx)
@@ -710,6 +840,8 @@ local function draw_main()
   draw_list(docked, -footer_h)
   draw_footer(w < 560)
   draw_settings_modal()
+  draw_rename_modal()
+  draw_delete_modal()
   handle_drag(docked)
   ImGui.End(ctx)
 end

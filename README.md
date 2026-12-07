@@ -353,6 +353,7 @@ Find a track template by typing a few letters and add it with a double-click.
 | ➕ **Insert** | Add the template below the selected track. |
 | 🔁 **Apply** | Replace the FX, settings and name of the selected tracks with the template's, keeping their items, the sends to them and their folder position. |
 | 🖱️ **Drag & drop** | Drag a template onto a track to apply it there, or below the last track to add it at the end of the project. |
+| ✏️ **Rename & delete** | Right-click a template to rename it or move it to the Trash. |
 | ⚙️ **Settings** | Close after inserting, keep the track's name when applying, group by folder, font size and colors. |
 | 🗂️ **Subfolders** | Templates in subfolders of your `TrackTemplates` folder are listed under the folder's name. |
 | 🪟 **Dockable** | Docked, the window stays open after inserting. |
@@ -373,7 +374,7 @@ Find a track template by typing a few letters and add it with a double-click.
 | **Drag** a template onto a track | Apply it to that track (or to all selected tracks, if you drop it on one of them) |
 | **Drag** a template below the last track | Insert it at the end of the project |
 | **Shift** + any of the above | Do it and keep the window open |
-| **Right-click** a template | Insert, apply, or show the file in Finder/Explorer |
+| **Right-click** a template | Insert, apply, show the file in Finder/Explorer, rename it, or move it to the Trash (Recycle Bin on Windows) |
 | `↑` `↓` | Select the previous / next template |
 | `Esc` | Clear the search, or close the window |
 
