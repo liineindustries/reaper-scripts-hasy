@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="0c1e46812a85f40b8c97738667ccc9c9ee44d17f">
+<index version="1" name="hasy Scripts" commit="a9f8e5c3c77371148b1adf5ee9c0cb6eef36d87f">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -276,6 +276,10 @@ or onto empty space below the tracks to add it at the end.]]></changelog>
         <changelog><![CDATA[New Settings window (gear button): close after inserting, keep the track's
 name when applying, group by folder, font size and colors.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/0c1e46812a85f40b8c97738667ccc9c9ee44d17f/Track/Hasy_TrackTemplates.lua</source>
+      </version>
+      <version name="0.1.4" author="Hasy Miller" time="2026-12-07T17:11:33Z">
+        <changelog><![CDATA[Right-click a template to rename it or move it to the Trash.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/a9f8e5c3c77371148b1adf5ee9c0cb6eef36d87f/Track/Hasy_TrackTemplates.lua</source>
       </version>
     </reapack>
   </category>
