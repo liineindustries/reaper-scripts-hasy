@@ -80,7 +80,7 @@ Pick plugins by sight instead of by name. Type a few letters, spot the plugin in
 | **Drag** a tile onto a group tab | Add it to the group, or remove it if it's already there (red outline) |
 | **Cmd/Ctrl + drag** a tile | Reorder tiles |
 | **Drag** a group tab | Reorder groups |
-| **Dock** button (next to ×) | Dock the picker in a REAPER docker, or float it again. Docked, it stays open after inserting and reopens in the docker |
+| **Drag the title bar** onto a docker | Dock the picker (or right-click the title bar to pick a docker or undock). Docked, it stays open after inserting and reopens in the docker |
 | **Right-click** a tile | Groups, rename, capture screenshot, set image from file, remove |
 
 ### ⌨️ Keyboard

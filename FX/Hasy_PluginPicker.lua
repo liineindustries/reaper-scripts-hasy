@@ -1,9 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.2.7
+-- @version 0.2.8
 -- @changelog
---   The pin button is replaced by a dock button: dock the picker in a REAPER docker, or float it again.
---   Docked, the picker stays open after inserting and reopens in its docker.
+--   Fixed the "Calling End() too many times" error when the picker is docked.
+--   The picker now has a regular title bar like the other Hasy scripts: drag it onto a docker (or right-click it) to dock.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.2.7'
+local VERSION = '0.2.8'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -122,7 +122,6 @@ local DEFAULT_SETTINGS = {
   show_group_pill = true, -- small pill with the plugin's group (no pill = not grouped yet)
   close_after_insert = true,
   dock_id = 0,            -- 0 = floating; negative = REAPER docker (-1 is docker 1)
-  last_dock_id = -1,      -- docker to go back to when docking again
   float_after_insert = true,
   capture_on_add = true,
   capture_delay = 1.5,   -- seconds to wait for the plugin GUI before capturing
@@ -136,7 +135,7 @@ for k, v in pairs(DEFAULT_SETTINGS) do
   if settings[k] == nil then settings[k] = v end
 end
 settings.image_fill = nil -- replaced by image_style in 0.2.0
-settings.pinned, settings.pin_x, settings.pin_y = nil, nil, nil -- pin replaced by docking in 0.2.7
+settings.pinned, settings.pin_x, settings.pin_y, settings.last_dock_id = nil, nil, nil, nil -- no longer used
 
 local function save_settings() write_table(SETTINGS_FILE, settings) end
 
@@ -304,6 +303,11 @@ local function push_theme()
     { ImGui.Col_ScrollbarGrabActive, with_alpha(tx, 0.35) },
     { ImGui.Col_TitleBg, bg },
     { ImGui.Col_TitleBgActive, lighten(bg, 0.05) },
+    { ImGui.Col_TitleBgCollapsed, bg },
+    { ImGui.Col_Tab, bg },
+    { ImGui.Col_TabHovered, lighten(bg, 0.08) },
+    { ImGui.Col_TabSelected, lighten(bg, 0.05) },
+    { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
     { ImGui.Col_ModalWindowDimBg, 0x00000080 },
     { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
     { ImGui.Col_DragDropTarget, a },
@@ -1064,7 +1068,7 @@ local function draw_capture_ui()
     end
     if ImGui.Button(ctx, 'Cancel') then cap.cancel = true end
   end
-  ImGui.End(ctx)
+  if visible then ImGui.End(ctx) end -- ReaImGui: End only when Begin returned true
 end
 
 ------------------------------------------------------------------------
@@ -1331,32 +1335,9 @@ local function enter_pressed_on_last_item()
     and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
 end
 
--- Dock button: puts the picker in a REAPER docker, or floats it again.
--- Docked, it stays open after inserting a plugin.
-local function draw_dock_button(size)
-  local docked = settings.dock_id ~= 0
-  if docked then ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.28)) end
-  if ImGui.Button(ctx, '##dock', size, size) then
-    state.set_dock = docked and 0 or (settings.last_dock_id ~= 0 and settings.last_dock_id or -1)
-  end
-  if docked then ImGui.PopStyleColor(ctx) end
-  if ImGui.IsItemHovered(ctx) then
-    ImGui.SetTooltip(ctx, docked and 'Undock (floating window)' or 'Dock in the REAPER docker')
-  end
-  -- icon: a window with its lower part filled (docked panel)
-  local dl = ImGui.GetWindowDrawList(ctx)
-  local x1, y1 = ImGui.GetItemRectMin(ctx)
-  local u = size / 16
-  local col = docked and settings.col_accent or with_alpha(settings.col_text, 0.7)
-  local l, t, rr, b = x1 + 4 * u, y1 + 4.5 * u, x1 + 12 * u, y1 + 11.5 * u
-  ImGui.DrawList_AddRect(dl, l, t, rr, b, col, 1.5 * u, 0, 1.3 * u)
-  ImGui.DrawList_AddRectFilled(dl, l, t + 4 * u, rr, b, col, 1.5 * u, ImGui.DrawFlags_RoundCornersBottom)
-end
-
 local function draw_header()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local add_w = button_width('Add Plugin')
-  local close_w = ImGui.GetFrameHeight(ctx)
   local avail = ImGui.GetContentRegionAvail(ctx)
 
   -- keep keyboard focus in the search box
@@ -1365,7 +1346,7 @@ local function draw_header()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
   if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
 
-  ImGui.SetNextItemWidth(ctx, avail - add_w - close_w * 2 - sp * 3)
+  ImGui.SetNextItemWidth(ctx, avail - add_w - sp)
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_FrameBorderSize, 1.5)
   ImGui.PushStyleColor(ctx, ImGui.Col_Border, settings.col_accent)
   local changed
@@ -1377,10 +1358,6 @@ local function draw_header()
 
   ImGui.SameLine(ctx)
   if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
-  ImGui.SameLine(ctx)
-  draw_dock_button(close_w)
-  ImGui.SameLine(ctx)
-  if ImGui.Button(ctx, '×##close', close_w, close_w) then state.open = false end
 end
 
 local function tab_button(label, selected, id)
@@ -2078,7 +2055,9 @@ local function place_window()
   ImGui.SetNextWindowFocus(ctx)
 end
 
-local MAIN_FLAGS = ImGui.WindowFlags_NoTitleBar | ImGui.WindowFlags_NoCollapse
+-- A regular title bar like the other Hasy scripts: close button, and drag it
+-- onto a REAPER docker (or use its right-click menu) to dock.
+local MAIN_FLAGS = ImGui.WindowFlags_NoCollapse
   | ImGui.WindowFlags_NoScrollbar | ImGui.WindowFlags_NoScrollWithMouse | ImGui.WindowFlags_NoSavedSettings
 
 local function draw_main()
@@ -2101,22 +2080,20 @@ local function draw_main()
     local id = state.set_dock
     state.set_dock = nil
     ImGui.SetNextWindowDockID(ctx, id)
-    if id == 0 then -- undocking: come back at the saved size, centered on REAPER
-      local x1, y1, x2, y2 = main_window_rect()
-      ImGui.SetNextWindowSize(ctx, settings.win_w, settings.win_h, ImGui.Cond_Always)
-      ImGui.SetNextWindowPos(ctx, (x1 + x2 - settings.win_w) / 2, (y1 + y2 - settings.win_h) / 2, ImGui.Cond_Always)
-    end
   end
   if settings.dock_id == 0 then ImGui.SetNextWindowSizeConstraints(ctx, 420, 300, 1e5, 1e5) end
-  local visible = ImGui.Begin(ctx, SCRIPT_NAME .. '##main', nil, MAIN_FLAGS)
-  -- remember the docker (docking can also change from REAPER's docker menu)
+  local visible, open = ImGui.Begin(ctx, SCRIPT_NAME .. '###hasy_plugin_picker', true, MAIN_FLAGS)
+  if not open then state.open = false end
+  -- ReaImGui: only call End (and query the window) when Begin returned true.
+  -- A docked picker in a hidden docker returns false.
+  if not visible then return end
+  -- remember the docker, so the picker reopens there
   local dock_id = ImGui.IsWindowDocked(ctx) and ImGui.GetWindowDockID(ctx) or 0
   if dock_id ~= settings.dock_id then
     settings.dock_id = dock_id
-    if dock_id ~= 0 then settings.last_dock_id = dock_id end
     save_settings()
   end
-  if visible then
+  do
     local win_w, win_h = ImGui.GetWindowSize(ctx)
     local wx, wy = ImGui.GetWindowPos(ctx)
     state.win_rect = { wx, wy, wx + win_w, wy + win_h }
