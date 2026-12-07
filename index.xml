@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="6c69d9c9a6ce3606caaa09c7eda0e9edc50a6548">
+<index version="1" name="hasy Scripts" commit="e1c85d555a8a80bcce18e0a78fc9dc71b6618655">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -227,6 +227,25 @@ and "Continue" suggests the project you opened most recently.]]></changelog>
 order isn't reliable, so the dashboard notes when projects are open and
 falls back to when each was last saved. Open projects come first.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/6c69d9c9a6ce3606caaa09c7eda0e9edc50a6548/Project/Hasy_ProjectDashboard.lua</source>
+      </version>
+    </reapack>
+  </category>
+  <category name="Track">
+    <reapack name="Hasy_TrackTemplates.lua" type="script" desc="Track Templates - search your track templates and add them to the project or to a track">
+      <metadata>
+        <description><![CDATA[{\rtf1\ansi\deff0{\fonttbl{\f0 \fswiss Helvetica;}{\f1 \fmodern Courier;}}
+{\colortbl;\red255\green0\blue0;\red0\green0\blue255;}
+\widowctrl\hyphauto
+
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 A small, searchable list of your track templates. Double-click a template to insert it below the selected track, or Opt/Alt + double-click to apply it to the selected tracks (their FX, routing and settings are replaced, their items are kept).\par}
+{\pard \ql \f0 \fs24 \sa180 \li0 \fi0 Requires ReaImGui 0.10+.\par}
+}
+]]></description>
+        <link rel="website" href="https://github.com/liineindustries/reaper-scripts-hasy">GitHub</link>
+      </metadata>
+      <version name="0.1.0" author="Hasy Miller" time="2026-12-07T13:32:30Z">
+        <changelog><![CDATA[First release.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/e1c85d555a8a80bcce18e0a78fc9dc71b6618655/Track/Hasy_TrackTemplates.lua</source>
       </version>
     </reapack>
   </category>
