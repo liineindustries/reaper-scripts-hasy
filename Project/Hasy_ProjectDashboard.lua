@@ -1,9 +1,10 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.1
+-- @version 0.2.2
 -- @changelog
---   Recent projects are now listed last opened first (they were oldest first),
---   and "Continue" suggests the project you opened most recently.
+--   Recent projects are now sorted by when you last used them. REAPER's own list
+--   order isn't reliable, so the dashboard notes when projects are open and
+--   falls back to when each was last saved. Open projects come first.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -15,7 +16,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.1'
+local VERSION = '0.2.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -120,6 +121,7 @@ local lib = read_table(LIB_FILE) or {}
 lib.pins = lib.pins or {}     -- paths, in the order you pinned them
 lib.hidden = lib.hidden or {} -- [path] = save time when removed from the list (comes back once saved again)
 lib.covers = lib.covers or {} -- [path] = your image, or false to ignore the image in the project folder
+lib.used = lib.used or {}     -- [pkey] = when the project was last open in REAPER (seen while the dashboard runs)
 -- Your own folders. They only exist here: nothing on disk is moved or renamed.
 -- { id = n, name = '...', color = 0xRRGGBBAA | nil, items = { paths, newest first } }
 lib.folders = lib.folders or {}
@@ -897,9 +899,44 @@ local function refresh_open_projects()
     if fn and fn ~= '' then open[pkey(fn)] = p end
     i = i + 1
   end
+  -- REAPER doesn't record when a project was opened, so note it ourselves:
+  -- a project that's open counts as in use now, and keeps that time once it's closed.
+  local t, changed = os.time(), false
+  for k in pairs(state.open_projects) do
+    if not open[k] then lib.used[k] = t; changed = true end -- just closed
+  end
+  for k in pairs(open) do
+    if not state.open_projects[k] then lib.used[k] = t; changed = true end -- just opened
+  end
   state.open_projects = open
   local _, fn = r.EnumProjects(-1)
   state.active_key = pkey(fn)
+  if changed then
+    save_lib()
+    state.recent_t = -1e9 -- re-sort the recent list
+  end
+end
+
+-- When a project was last used: now if it's open, else the later of when we
+-- saw it open and when it was last saved.
+local function last_used(path)
+  local k = pkey(path)
+  if state.open_projects[k] then return os.time() + (k == state.active_key and 1 or 0) end
+  local t = info[path]
+  return math.max(lib.used[k] or 0, t and t.saved or 0)
+end
+
+-- Sorts paths by last use, newest first (ties keep their order).
+local function by_last_use(paths)
+  local items = {}
+  for i, p in ipairs(paths) do items[i] = { p = p, i = i, t = last_used(p) } end
+  table.sort(items, function(a, b)
+    if a.t ~= b.t then return a.t > b.t end
+    return a.i < b.i
+  end)
+  local out = {}
+  for i, it in ipairs(items) do out[i] = it.p end
+  return out
 end
 
 local function is_pinned(path)
@@ -1211,15 +1248,10 @@ local function build_list()
   end
   local s = settings.sort
   if fid and s == 'recent' then
-    -- in a folder: the order you last opened them in REAPER, then the rest as added
-    local rank = {}
-    for i, p in ipairs(state.recent) do
-      local k = pkey(p)
-      if not rank[k] then rank[k] = i end
-    end
-    for _, e in ipairs(list) do e._rank = rank[pkey(e.path)] or math.huge end
+    -- in a folder: last used first, then the rest as added
+    for _, e in ipairs(list) do e._used = last_used(e.path) end
     table.sort(list, function(a, b)
-      if a._rank ~= b._rank then return a._rank < b._rank end
+      if a._used ~= b._used then return a._used > b._used end
       return a._order < b._order
     end)
   elseif v ~= 'templates' and s == 'saved' then
@@ -1267,8 +1299,11 @@ local function refresh(now)
     local sig = table.concat(paths, '\n')
     if sig ~= state.recent_sig then
       state.recent_sig = sig
-      state.recent = paths
+      state.recent_raw = paths
+      for _, p in ipairs(paths) do want_info(p) end
     end
+    -- REAPER's own order isn't reliable, so sort by when each was last used
+    state.recent = by_last_use(state.recent_raw or {})
   end
   if (view() == 'templates' or state.page == 'new') and now - state.templates_t > 10 then
     state.templates_t = now
@@ -1383,7 +1418,12 @@ local function draw_row(e, i, selected)
   -- right side: age + badges
   local cy = (y1 + y2) / 2
   local right = x2 - 10
-  local age = e.template and (e.sub or '') or fmt_age(t and t.saved)
+  local when = t and t.saved
+  if not e.template and settings.sort == 'recent' and not state.open_projects[pkey(e.path)] then
+    local u = lib.used[pkey(e.path)]
+    if u and u > (when or 0) then when = u end
+  end
+  local age = e.template and (e.sub or '') or fmt_age(when)
   if age ~= '' then
     ImGui.PushFont(ctx, nil, fs(0.82))
     local aw = ImGui.CalcTextSize(ctx, age)
@@ -1870,7 +1910,7 @@ local function draw_sidebar(w, h)
 end
 
 local SORTS = {
-  { 'recent', 'Recent', 'Last opened first' },
+  { 'recent', 'Recent', 'Last used first' },
   { 'saved', 'Saved', 'Most recently saved first' },
   { 'name', 'A–Z', 'By name' },
 }
@@ -2454,6 +2494,9 @@ local function loop()
 end
 
 local function on_exit()
+  local t = os.time()
+  for k in pairs(state.open_projects) do lib.used[k] = t end
+  save_lib()
   save_settings()
   if cache_dirty then write_table(CACHE_FILE, cache) end
   if r.set_action_options then r.set_action_options(8) end
