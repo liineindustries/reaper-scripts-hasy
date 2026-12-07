@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="5038b06f42fdaca1d702f182e417319c84ad7207">
+<index version="1" name="hasy Scripts" commit="c1eff1ab6a63bd0d21a73a7925c2f388c89d1665">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -99,6 +99,11 @@ Each capture run writes its steps to capture_log.txt in the data folder.]]></cha
         <changelog><![CDATA[macOS: fixed screenshots failing because REAPER's floating plugin windows weren't found.
 When a window can't be found, capture_log.txt lists REAPER's windows to show why.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/5038b06f42fdaca1d702f182e417319c84ad7207/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.3.3" author="Hasy Miller" time="2026-12-07T03:01:20Z">
+        <changelog><![CDATA[macOS: fixed screenshots of plugins whose view reports a flipped position (Melodyne...).
+If the plugin view's position still doesn't make sense, the whole window content is captured instead of failing.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/c1eff1ab6a63bd0d21a73a7925c2f388c89d1665/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
