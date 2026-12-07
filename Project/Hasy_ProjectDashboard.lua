@@ -1,12 +1,9 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.0
+-- @version 0.2.1
 -- @changelog
---   Folders: group your projects into your own folders in the sidebar.
---   They only exist in the dashboard - nothing is moved or renamed on disk.
---   Add projects by dragging them onto a folder, from the right-click menu
---   or with the Folder picker in the details. Right-click a folder to rename,
---   color, reorder or delete it. Tab / Shift+Tab also cycles through folders.
+--   Recent projects are now listed last opened first (they were oldest first),
+--   and "Continue" suggests the project you opened most recently.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -18,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.0'
+local VERSION = '0.2.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -411,7 +408,8 @@ local function step_work(budget)
   end
 end
 
--- REAPER keeps its recent projects in reaper.ini under [Recent], newest first.
+-- REAPER keeps its recent projects in reaper.ini under [Recent], oldest first:
+-- each project you open is added at the end (the highest number). We list newest first.
 local function read_recent()
   local list = {}
   local f = io.open(r.get_ini_file(), 'r')
@@ -427,7 +425,7 @@ local function read_recent()
     end
   end
   f:close()
-  table.sort(list, function(a, b) return a.n < b.n end)
+  table.sort(list, function(a, b) return a.n > b.n end)
   local paths, seen = {}, {}
   for _, it in ipairs(list) do
     local k = pkey(it.path)
@@ -1872,7 +1870,7 @@ local function draw_sidebar(w, h)
 end
 
 local SORTS = {
-  { 'recent', 'Recent', 'In the order you opened them' },
+  { 'recent', 'Recent', 'Last opened first' },
   { 'saved', 'Saved', 'Most recently saved first' },
   { 'name', 'A–Z', 'By name' },
 }
