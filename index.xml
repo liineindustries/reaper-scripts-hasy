@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="2b1fc36323d900f64d3710ac00e407df51c7cef9">
+<index version="1" name="hasy Scripts" commit="5038b06f42fdaca1d702f182e417319c84ad7207">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -94,6 +94,11 @@ The selected group always keeps a visible tab.]]></changelog>
 No more fallback to a screen area that could capture the Dock or REAPER's transport.
 Each capture run writes its steps to capture_log.txt in the data folder.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/2b1fc36323d900f64d3710ac00e407df51c7cef9/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.3.2" author="Hasy Miller" time="2026-12-07T02:36:19Z">
+        <changelog><![CDATA[macOS: fixed screenshots failing because REAPER's floating plugin windows weren't found.
+When a window can't be found, capture_log.txt lists REAPER's windows to show why.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/5038b06f42fdaca1d702f182e417319c84ad7207/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
