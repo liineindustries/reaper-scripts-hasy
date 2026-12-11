@@ -279,12 +279,13 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | 🕘 **Recent projects** | Sorted by when you last used them, with open projects first. Each row shows tracks, tempo and time signature, and when it was last saved. Sort by recent, last saved or name. Projects whose file is gone can be hidden with **Hide missing**. |
 | 📌 **Pinned** | Pin the projects you're working on so they never drop off the recent list. |
 | 📁 **Folders** | Group projects into your own folders (by client, album, stage…) in the sidebar. A project lives in one folder and stays there even after it drops off REAPER's recent list. Folders only exist in the dashboard: nothing is moved or renamed on disk. Rename, color, reorder or delete them with a right-click. |
+| ✏️ **Rename** | Give a project a clearer name in the dashboard (right-click → **Rename…**, `F2`, or **Rename…** in its details). The `.rpp` file keeps its name, so nothing breaks in REAPER. Search finds both names. |
 | 🖼️ **Cover art** | Click a project's cover (or **Add cover image…**) to pick a PNG or JPG, or drag an image from Finder/Explorer onto the cover or the project's row. A `cover.png` / `artwork.jpg` / `folder.jpg` in the project folder is used automatically. Projects without art get a plain grey cover. |
 | 🔎 **Details** | Tracks (with their colors and folders), tempo, time signature, sample rate, length, item count, project notes and file size. |
 | 🧩 **Templates** | Browse your project templates and start a new project from one. |
 | ➕ **New project** | Name, starting template, tempo, time signature and folder. It's saved right away as `Folder/Name/Name.rpp`. |
 | 🗂️ **Tabs aware** | Shows which projects are already open and switches to that tab instead of opening a copy. Opens in the current tab or a new one. |
-| 🪟 **Dockable** | Works floating or docked. Narrow windows get a stacked layout. |
+| 🪟 **Dockable** | Works floating or docked. Drag the edge of the left panel to make it wider (double-click resets it). Narrow windows get a stacked layout. |
 
 ### 🚀 Getting started
 
@@ -299,11 +300,13 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 | Action | Result |
 | --- | --- |
 | **Double-click** / `Enter` | Open the project (or start a new project from the template) |
-| **Right-click** a project | Open in new tab, pin, add to / move to a folder, show in Finder/Explorer, copy path, choose or remove the cover image, remove from list |
+| **Right-click** a project | Open in new tab, pin, rename, add to / move to a folder, show in Finder/Explorer, copy path, choose or remove the cover image, remove from list |
 | **Drag a project** onto a sidebar folder | Put it in that folder (drop it on **+** to make a new folder for it) |
 | **Right-click** a folder | Rename, color, move up/down, delete (the projects stay) |
 | **Drop an image** on a project | Use it as the cover |
 | `↑` `↓` | Select the previous / next project |
+| `F2` | Rename the selected project (only in the dashboard) |
+| **Drag** the left panel's edge | Resize it (double-click to reset) |
 | `Tab` / `Shift+Tab` | Next / previous view (Recent, Pinned, Templates, your folders) |
 | `Cmd/Ctrl+F` | Search |
 | `Cmd/Ctrl+N` | New project |
@@ -326,7 +329,7 @@ A start screen for REAPER. Your recent projects with cover art and the facts tha
 
 ```
 <REAPER resource path>/Data/hasy_ProjectDashboard/
-├── library.lua      pins, folders, chosen covers and projects removed from the list
+├── library.lua      pins, folders, names, chosen covers and projects removed from the list
 ├── settings.lua     your settings
 └── cache.lua        facts read from your project files, so the list fills in instantly
 ```

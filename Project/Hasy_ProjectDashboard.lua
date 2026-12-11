@@ -103,6 +103,7 @@ local DEFAULT_SETTINGS = {
   close_after_open = true,
   new_tab = false,         -- open projects in a new project tab
   sort = 'recent',         -- 'recent' | 'saved' | 'name'
+  sidebar_w = 176,         -- left panel width (drag its edge)
   view = 'recent',         -- 'recent' | 'pinned' | 'templates' | 'folder:<id>'
   inspector_w = 270,
   project_folder = nil,    -- where new projects go (nil: REAPER's default project path)
@@ -120,6 +121,7 @@ local lib = read_table(LIB_FILE) or {}
 lib.pins = lib.pins or {}     -- paths, in the order you pinned them
 lib.hidden = lib.hidden or {} -- [path] = save time when removed from the list (comes back once saved again)
 lib.covers = lib.covers or {} -- [path] = your image, or false to ignore the image in the project folder
+lib.names = lib.names or {}   -- [pkey] = the name you gave a project here (the file keeps its name)
 lib.used = lib.used or {}     -- [pkey] = when the project was last open in REAPER (seen while the dashboard runs)
 -- Your own folders. They only exist here: nothing on disk is moved or renamed.
 -- { id = n, name = '...', color = 0xRRGGBBAA | nil, items = { paths, newest first } }
@@ -355,7 +357,8 @@ for path, t in pairs(cache) do info[path] = t end
 local function entry_for(path, is_template)
   local e = entries[path]
   if not e then
-    e = { path = path, name = stem(path), dir = dirname(path), template = is_template or nil }
+    e = { path = path, file_name = stem(path), dir = dirname(path), template = is_template or nil }
+    e.name = (not is_template and lib.names[pkey(path)]) or e.file_name
     e.folder = basename(e.dir)
     entries[path] = e
   end
@@ -1021,6 +1024,28 @@ end
 
 if folder_view(settings.view) and not find_folder(folder_view(settings.view)) then settings.view = 'recent' end
 
+-- Renaming: only the name shown here changes. The .rpp file keeps its name,
+-- so nothing breaks in REAPER (media paths, recent list, backups).
+local function rename_project(e, name)
+  name = name and name:gsub('^%s+', ''):gsub('%s+$', '') or ''
+  if name == '' or name == e.file_name then
+    lib.names[pkey(e.path)] = nil
+    e.name = e.file_name
+    toast('Showing ' .. e.file_name .. ' by its file name')
+  else
+    lib.names[pkey(e.path)] = name
+    e.name = name
+    toast('Renamed to ' .. name .. ' (the file keeps its name)')
+  end
+  save_lib()
+end
+
+local function ask_rename(e)
+  if not e or e.template then return end
+  state.rename = { e = e, name = e.name }
+  state.open_rename_popup = true
+end
+
 local function remove_from_list(e)
   local t = info[e.path]
   lib.hidden[e.path] = (t and t.saved) or 0
@@ -1200,7 +1225,7 @@ end
 local function matches(e, words)
   if #words == 0 then return true end
   local t = info[e.path]
-  local hay = (e.name .. ' ' .. e.folder .. ' ' .. (e.sub or '') .. ' ' .. ((t and t.notes) or '')):lower()
+  local hay = (e.name .. ' ' .. (e.file_name or '') .. ' ' .. e.folder .. ' ' .. (e.sub or '') .. ' ' .. ((t and t.notes) or '')):lower()
   for _, w in ipairs(words) do
     if not hay:find(w, 1, true) then return false end
   end
@@ -1334,6 +1359,8 @@ local function draw_context_menu(e)
     if ImGui.MenuItem(ctx, 'Open in new tab') then later(open_project, e.path, true) end
     ImGui.Separator(ctx)
     if ImGui.MenuItem(ctx, is_pinned(e.path) and 'Unpin' or 'Pin') then toggle_pin(e.path) end
+    if ImGui.MenuItem(ctx, 'Rename…', 'F2') then ask_rename(e) end
+    if e.name ~= e.file_name and ImGui.MenuItem(ctx, 'Use the file name again') then rename_project(e, nil) end
     local cur = folder_of(e.path)
     if ImGui.BeginMenu(ctx, cur and 'Move to folder' or 'Add to folder') then
       for _, f in ipairs(lib.folders) do
@@ -1577,6 +1604,11 @@ local function draw_details(e, w, compact)
     ImGui.Text(ctx, e.name)
     ImGui.PopTextWrapPos(ctx)
     ImGui.PopFont(ctx)
+    if e.name ~= e.file_name then
+      ImGui.PushFont(ctx, nil, fs(0.8))
+      ImGui.TextColored(ctx, dim_text(0.4), fit_text('File: ' .. basename(e.path), w))
+      ImGui.PopFont(ctx)
+    end
   end
 
   local sub = (t and t.notes and t.notes:match('^[^\n]+')) or (e.template and e.sub) or e.folder
@@ -1604,8 +1636,12 @@ local function draw_details(e, w, compact)
       if rv then settings.new_tab = v; save_settings() end
     end
     local pinned = is_pinned(e.path)
-    if link_button(pinned and 'Unpin' or 'Pin project') then toggle_pin(e.path) end
+    local pin_label = pinned and 'Unpin' or 'Pin project'
+    if link_button(pin_label) then toggle_pin(e.path) end
     ImGui.SameLine(ctx, 0, 2)
+    if link_button('Rename…') then ask_rename(e) end
+    local row_w = button_width(pin_label) + button_width('Rename…') + button_width('Show in ' .. FILE_MANAGER) + 4
+    if row_w <= w then ImGui.SameLine(ctx, 0, 2) end
   end
   if not e.template then
     if link_button('Show in ' .. FILE_MANAGER) then reveal_in_file_manager(e.path, true) end
@@ -2346,6 +2382,45 @@ local function draw_folder_modal()
   ImGui.EndPopup(ctx)
 end
 
+-- Name box for renaming a project (the name shown here; the file keeps its name).
+local function draw_rename_modal()
+  local rn = state.rename
+  if not rn then return end
+  local label = 'Rename project###renamepopup'
+  if state.open_rename_popup then
+    state.open_rename_popup = false
+    state.rename_focus = true
+    ImGui.OpenPopup(ctx, label)
+  end
+  if not ImGui.BeginPopupModal(ctx, label, true, ImGui.WindowFlags_AlwaysAutoResize) then
+    if not ImGui.IsPopupOpen(ctx, label) then state.rename = nil end
+    return
+  end
+  if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
+  ImGui.SetNextItemWidth(ctx, 320)
+  local entered
+  entered, rn.name = ImGui.InputTextWithHint(ctx, '##projname', rn.e.file_name, rn.name,
+    ImGui.InputTextFlags_EnterReturnsTrue)
+  ImGui.PushFont(ctx, nil, fs(0.8))
+  ImGui.TextColored(ctx, dim_text(0.45), 'File: ' .. basename(rn.e.path))
+  ImGui.TextColored(ctx, dim_text(0.4), 'Only the name shown in the dashboard changes. The file on disk keeps its name.\nLeave it empty to use the file name again.')
+  ImGui.PopFont(ctx)
+  ImGui.Dummy(ctx, 0, 2)
+  ImGui.SetCursorPosX(ctx, ImGui.GetWindowWidth(ctx) - button_width('Cancel') - button_width('Rename') - 24)
+  local close = false
+  if ImGui.Button(ctx, 'Cancel') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then close = true end
+  ImGui.SameLine(ctx)
+  if primary_button('Rename') or entered then
+    rename_project(rn.e, rn.name)
+    close = true
+  end
+  if close then
+    state.rename = nil
+    ImGui.CloseCurrentPopup(ctx)
+  end
+  ImGui.EndPopup(ctx)
+end
+
 ------------------------------------------------------------------------
 -- Keyboard
 ------------------------------------------------------------------------
@@ -2365,6 +2440,7 @@ local function handle_keys(popup_was_open)
     return
   end
   if ctrl and ImGui.IsKeyPressed(ctx, ImGui.Key_F) then state.focus_search = true end
+  if ImGui.IsKeyPressed(ctx, ImGui.Key_F2) and not ImGui.IsAnyItemActive(ctx) then ask_rename((selected_entry())) end
   local typing = ImGui.IsAnyItemActive(ctx) and not state.search_active
   if typing then return end
 
@@ -2417,9 +2493,33 @@ local function draw_main()
       body_h = rest - footer_h
       if state.page == 'new' then draw_new_page(win_w, body_h) else draw_browse(win_w, body_h) end
     else
-      local sw = 176
+      local max_sw = math.max(150, math.min(420, win_w * 0.45))
+      local sw = math.floor(math.max(150, math.min(max_sw, settings.sidebar_w)))
       draw_sidebar(sw, body_h)
-      ImGui.SameLine(ctx, 0, sp * 2)
+      -- drag the gap to resize the left panel; double-click resets it
+      ImGui.SameLine(ctx, 0, 0)
+      ImGui.InvisibleButton(ctx, '##sidebar_split', sp * 2, body_h)
+      local split_hot = ImGui.IsItemHovered(ctx) or ImGui.IsItemActive(ctx)
+      if split_hot then ImGui.SetMouseCursor(ctx, ImGui.MouseCursor_ResizeEW) end
+      if ImGui.IsItemActive(ctx) then
+        local dx = ImGui.GetMouseDragDelta(ctx, ImGui.MouseButton_Left, 0)
+        if dx ~= 0 then
+          settings.sidebar_w = math.max(150, math.min(max_sw, sw + dx))
+          ImGui.ResetMouseDragDelta(ctx, ImGui.MouseButton_Left)
+        end
+      end
+      if ImGui.IsItemDeactivated(ctx) then save_settings() end
+      if ImGui.IsItemHovered(ctx) and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
+        settings.sidebar_w = DEFAULT_SETTINGS.sidebar_w
+        save_settings()
+      end
+      if split_hot then
+        local x1, y1 = ImGui.GetItemRectMin(ctx)
+        local x2, y2 = ImGui.GetItemRectMax(ctx)
+        local mx = math.floor((x1 + x2) / 2)
+        ImGui.DrawList_AddLine(ImGui.GetWindowDrawList(ctx), mx, y1 + 8, mx, y2 - 8, with_alpha(settings.col_accent, 0.7), 2)
+      end
+      ImGui.SameLine(ctx, 0, 0)
       local cw = win_w - sw - sp * 2
       ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 8, 4)
       if ImGui.BeginChild(ctx, '##content', cw, body_h, ImGui.ChildFlags_AlwaysUseWindowPadding,
@@ -2433,6 +2533,7 @@ local function draw_main()
     draw_footer()
     draw_settings_modal()
     draw_folder_modal()
+    draw_rename_modal()
     handle_keys(popup_was_open)
     ImGui.End(ctx) -- ReaImGui: End only when Begin returned true (a hidden docker returns false)
   end
