@@ -1,9 +1,10 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.3
+-- @version 0.2.4
 -- @changelog
---   New default colors: accent #00B8EB, background #101112.
---   Colors you already set in the settings are kept.
+--   Rename projects in the dashboard (right-click > Rename..., F2, or Rename... in
+--   the details). Only the name shown here changes - the .rpp file keeps its name.
+--   The left panel can be resized: drag its edge, double-click to reset.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -15,7 +16,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.3'
+local VERSION = '0.2.4'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
