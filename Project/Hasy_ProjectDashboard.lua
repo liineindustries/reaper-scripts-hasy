@@ -1,10 +1,8 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.4
+-- @version 0.2.5
 -- @changelog
---   Rename projects in the dashboard (right-click > Rename..., F2, or Rename... in
---   the details). Only the name shown here changes - the .rpp file keeps its name.
---   The left panel can be resized: drag its edge, double-click to reset.
+--   Fixed Rename and New folder saving the old name when you click the button instead of pressing Enter.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -16,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.4'
+local VERSION = '0.2.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2330,6 +2328,14 @@ local function draw_settings_modal()
   ImGui.EndPopup(ctx)
 end
 
+-- True when the last text box was just left by pressing Enter. Used instead of
+-- InputTextFlags_EnterReturnsTrue, which only hands back the typed text on Enter
+-- (so clicking the button next to the box would read the old text).
+local function enter_pressed_on_last_item()
+  return ImGui.IsItemDeactivated(ctx)
+    and (ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter))
+end
+
 -- Name box for a new folder or a rename.
 local function draw_folder_modal()
   local fe = state.folder_edit
@@ -2349,9 +2355,8 @@ local function draw_folder_modal()
   end
   if state.folder_focus then ImGui.SetKeyboardFocusHere(ctx); state.folder_focus = false end
   ImGui.SetNextItemWidth(ctx, 300)
-  local entered
-  entered, fe.name = ImGui.InputTextWithHint(ctx, '##foldername', 'Folder name', fe.name,
-    ImGui.InputTextFlags_EnterReturnsTrue)
+  local _; _, fe.name = ImGui.InputTextWithHint(ctx, '##foldername', 'Folder name', fe.name)
+  local entered = enter_pressed_on_last_item()
   ImGui.PushFont(ctx, nil, fs(0.8))
   ImGui.TextColored(ctx, dim_text(0.4), 'Folders only exist in the dashboard. Nothing moves on disk.')
   ImGui.PopFont(ctx)
@@ -2399,9 +2404,8 @@ local function draw_rename_modal()
   end
   if state.rename_focus then ImGui.SetKeyboardFocusHere(ctx); state.rename_focus = false end
   ImGui.SetNextItemWidth(ctx, 320)
-  local entered
-  entered, rn.name = ImGui.InputTextWithHint(ctx, '##projname', rn.e.file_name, rn.name,
-    ImGui.InputTextFlags_EnterReturnsTrue)
+  local _; _, rn.name = ImGui.InputTextWithHint(ctx, '##projname', rn.e.file_name, rn.name)
+  local entered = enter_pressed_on_last_item()
   ImGui.PushFont(ctx, nil, fs(0.8))
   ImGui.TextColored(ctx, dim_text(0.45), 'File: ' .. basename(rn.e.path))
   ImGui.TextColored(ctx, dim_text(0.4), 'Only the name shown in the dashboard changes. The file on disk keeps its name.\nLeave it empty to use the file name again.')
