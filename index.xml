@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="a67bc849d7740ba26005e634730081d66d5b495e">
+<index version="1" name="hasy Scripts" commit="f565d28f176f4e5aecb92b5c14a4ad84afc4abac">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -109,6 +109,10 @@ If the plugin view's position still doesn't make sense, the whole window content
         <changelog><![CDATA[New default colors: accent #00B8EB, background #101112.
 Colors you already set in the settings are kept.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/ef058be5a4950740346bcce25eaab8dc0b8ac4ca/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.3.5" author="Hasy Miller" time="2026-12-14T15:01:38Z">
+        <changelog><![CDATA["Add Plugin" and "Edit" buttons are now icon-only (+ and pencil), with tooltips.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/f565d28f176f4e5aecb92b5c14a4ad84afc4abac/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
