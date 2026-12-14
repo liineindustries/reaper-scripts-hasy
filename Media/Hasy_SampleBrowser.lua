@@ -1,9 +1,9 @@
 -- @description Sample Browser - organized sample library with waveform preview
 -- @author Hasy Miller
--- @version 0.1.9
+-- @version 0.1.10
 -- @changelog
---   New default colors: accent #00B8EB, background #101112.
---   Colors you already set in the settings are kept.
+--   Shared look with the other Hasy scripts: same theme, type scale and error/favorite colors.
+--   Settings moved from the footer to a gear at the top right, like the other Hasy scripts.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A clean sample browser for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Sample Browser'
-local VERSION = '0.1.9'
+local VERSION = '0.1.10'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Sample Browser needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -381,13 +381,25 @@ end
 local function dim_text(a) return with_alpha(settings.col_text, a or 0.45) end
 local function root_color(root) return (root and root.color) or settings.col_accent end
 
+------------------------------------------------------------------------
+-- Signature look (keep this block identical in every Hasy script)
+------------------------------------------------------------------------
+local THEME = {
+  error     = 0xE0705AFF, -- errors, missing files, destructive actions
+  star      = 0xF5C542FF, -- favorites
+  on_accent = 0x101214FF, -- text drawn on an accent fill
+}
+-- Type scale, as multiples of the font size setting.
+local FS = { tiny = 0.74, small = 0.82, body = 1, head = 1.2, display = 1.6 }
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
+
 local function push_theme()
   local s = settings
   local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
   local colors = {
     { ImGui.Col_WindowBg, bg },
-    { ImGui.Col_PopupBg, lighten(bg, 0.05) },
     { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_PopupBg, lighten(s.col_panel, 0.03) },
     { ImGui.Col_Text, tx },
     { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
     { ImGui.Col_FrameBg, fr },
@@ -411,20 +423,20 @@ local function push_theme()
     { ImGui.Col_TitleBg, bg },
     { ImGui.Col_TitleBgActive, lighten(bg, 0.04) },
     { ImGui.Col_TitleBgCollapsed, bg },
-    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
-    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
-    { ImGui.Col_DragDropTarget, a },
+    { ImGui.Col_Tab, bg },
+    { ImGui.Col_TabHovered, lighten(bg, 0.08) },
+    { ImGui.Col_TabSelected, lighten(bg, 0.05) },
     { ImGui.Col_TableHeaderBg, 0 },
     { ImGui.Col_TableRowBg, 0 },
     { ImGui.Col_TableRowBgAlt, with_alpha(tx, 0.022) },
     { ImGui.Col_TableBorderLight, with_alpha(tx, 0.06) },
     { ImGui.Col_TableBorderStrong, with_alpha(tx, 0.08) },
+    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
+    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
+    { ImGui.Col_DragDropTarget, a },
     { ImGui.Col_ResizeGrip, 0 },
     { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
     { ImGui.Col_ResizeGripActive, a },
-    { ImGui.Col_Tab, bg },
-    { ImGui.Col_TabHovered, lighten(bg, 0.08) },
-    { ImGui.Col_TabSelected, lighten(bg, 0.05) },
     { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
   }
   for _, c in ipairs(colors) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
@@ -441,6 +453,7 @@ local function push_theme()
     { ImGui.StyleVar_ItemSpacing, 8, 8 },
     { ImGui.StyleVar_IndentSpacing, 14 },
     { ImGui.StyleVar_WindowBorderSize, 0 },
+    { ImGui.StyleVar_PopupBorderSize, 1 },
   }
   for _, v in ipairs(vars) do ImGui.PushStyleVar(ctx, v[1], v[2], v[3]) end
   return #colors, #vars
@@ -572,6 +585,17 @@ local function icon_search(dl, cx, cy, s, col)
 end
 
 -- A square button with a drawn icon. `on` highlights it as an active toggle.
+local function icon_gear(dl, cx, cy, sz, col)
+  local ro, ri = sz * 0.42, sz * 0.3
+  for i = 0, 7 do
+    local a = i * math.pi / 4
+    ImGui.DrawList_AddLine(dl, cx + math.cos(a) * ri, cy + math.sin(a) * ri,
+      cx + math.cos(a) * ro, cy + math.sin(a) * ro, col, 2.2)
+  end
+  ImGui.DrawList_AddCircle(dl, cx, cy, ri, col, 0, 1.6)
+  ImGui.DrawList_AddCircle(dl, cx, cy, sz * 0.11, col, 0, 1.3)
+end
+
 local function icon_button(id, draw, on, tip, size)
   size = size or ImGui.GetFrameHeight(ctx)
   local pressed = ImGui.InvisibleButton(ctx, id, size, size)
@@ -1041,7 +1065,7 @@ end
 -- Sidebar
 ------------------------------------------------------------------------
 local function section_label(text)
-  ImGui.PushFont(ctx, nil, settings.font_size * 0.78)
+  ImGui.PushFont(ctx, nil, fs(FS.tiny))
   ImGui.TextColored(ctx, dim_text(0.5), text)
   ImGui.PopFont(ctx)
 end
@@ -1183,7 +1207,7 @@ local function draw_sidebar(w, h)
     local loc = state.loc
     local nfav = count_table(lib.favorites)
     if sidebar_row('fav', 'Favorites', nfav, loc and loc.kind == 'fav', function(dl, cx, cy, s)
-      icon_star(dl, cx, cy, s * 0.45, 0xF5C542FF, true)
+      icon_star(dl, cx, cy, s * 0.45, THEME.star, true)
     end) then
       state.loc, state.query, state.list_dirty, state.sel = { kind = 'fav' }, '', true, 0
     end
@@ -1194,7 +1218,7 @@ local function draw_sidebar(w, h)
     end
 
     ImGui.Dummy(ctx, 0, 12)
-    ImGui.PushFont(ctx, nil, settings.font_size * 0.85)
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.PushStyleColor(ctx, ImGui.Col_Text, dim_text(0.3))
     ImGui.TextWrapped(ctx, 'Tip: drag folders here from ' .. FILE_MANAGER)
     ImGui.PopStyleColor(ctx)
@@ -1312,7 +1336,7 @@ local function draw_topbar()
   local fh = ImGui.GetFrameHeight(ctx)
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
 
-  -- row 1: sidebar toggle, up, breadcrumb ..., refresh
+  -- row 1: sidebar toggle, up, breadcrumb ..., refresh, settings
   if icon_button('##sidebar', icon_sidebar, settings.show_sidebar, 'Show / hide folders') then
     settings.show_sidebar = not settings.show_sidebar
   end
@@ -1323,13 +1347,15 @@ local function draw_topbar()
   ImGui.EndDisabled(ctx)
   ImGui.SameLine(ctx, 0, 12)
   local avail = ImGui.GetContentRegionAvail(ctx)
-  draw_breadcrumb(avail - fh - sp - 12)
-  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - fh)
+  draw_breadcrumb(avail - (fh + sp) * 2 - 12)
+  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - fh * 2 - sp)
   if icon_button('##refresh', icon_refresh, false, 'Rescan folders') then
     refresh_all()
     state.list_dirty = true
     toast('Rescanned your folders.')
   end
+  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - fh)
+  if icon_button('##settings', icon_gear, false, 'Settings') then state.open_settings = true end
 
   -- row 2: search, scope, type filter
   -- (narrow window: search gets its own row, the filters go on the row below)
@@ -1466,7 +1492,7 @@ local function draw_row(dl, e, i, row_h, two_line)
     local fav = lib.favorites[e.path]
     local hov = star_hovered
     if fav then
-      icon_star(dl, x0 + line_h / 2 + 1, cy, line_h * 0.42, 0xF5C542FF, true)
+      icon_star(dl, x0 + line_h / 2 + 1, cy, line_h * 0.42, THEME.star, true)
     elseif hov or selected then
       icon_star(dl, x0 + line_h / 2 + 1, cy, line_h * 0.42, dim_text(hov and 0.8 or 0.3), false)
     end
@@ -1497,7 +1523,7 @@ local function draw_row(dl, e, i, row_h, two_line)
       if settings.show_ext and e.ext ~= '' then
         local bx = tx + ImGui.CalcTextSize(ctx, name) + 8
         local ext = e.ext:upper()
-        ImGui.PushFont(ctx, nil, settings.font_size * 0.72)
+        ImGui.PushFont(ctx, nil, fs(FS.tiny))
         local ew, eh = ImGui.CalcTextSize(ctx, ext)
         ImGui.DrawList_AddRectFilled(dl, bx, cy - eh / 2 - 2, bx + ew + 8, cy + eh / 2 + 2, with_alpha(settings.col_text, 0.07), 4)
         ImGui.DrawList_AddText(dl, bx + 4, cy - eh / 2, dim_text(0.5), ext)
@@ -1667,7 +1693,7 @@ local function draw_preview_panel(h)
     else
       ImGui.TextColored(ctx, dim_text(0.4), 'Select a sample to preview it')
       if compact then
-        if HAS_PREVIEW then ImGui.NewLine(ctx) else ImGui.TextColored(ctx, 0xFF8A7AFF, 'Install SWS to preview') end
+        if HAS_PREVIEW then ImGui.NewLine(ctx) else ImGui.TextColored(ctx, THEME.error, 'Install SWS to preview') end
       end
     end
     if e and e.kind == 'audio' and (not wave or wave.path ~= e.path) then wave_load(e) end
@@ -1737,20 +1763,20 @@ local function draw_preview_panel(h)
     if not HAS_PREVIEW and not compact then
       ImGui.SameLine(ctx, 0, 14)
       ImGui.AlignTextToFramePadding(ctx)
-      ImGui.TextColored(ctx, 0xFF8A7AFF, 'Install SWS to preview')
+      ImGui.TextColored(ctx, THEME.error, 'Install SWS to preview')
     end
 
     ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - ImGui.GetStyleVar(ctx, ImGui.StyleVar_WindowPadding) - insert_w - fh - sp)
     ImGui.BeginDisabled(ctx, not e)
     local fav = e and lib.favorites[e.path]
-    if icon_button('##fav', function(d, cx, cy, s, c) icon_star(d, cx, cy, s * 0.5, fav and 0xF5C542FF or c, fav) end,
+    if icon_button('##fav', function(d, cx, cy, s, c) icon_star(d, cx, cy, s * 0.5, fav and THEME.star or c, fav) end,
         false, fav and 'Remove from Favorites' or 'Add to Favorites') then
       toggle_favorite(e)
     end
     ImGui.SameLine(ctx)
     ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.85))
     ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, lighten(settings.col_accent, 0.15))
-    ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0x101214FF)
+    ImGui.PushStyleColor(ctx, ImGui.Col_Text, THEME.on_accent)
     if ImGui.Button(ctx, 'Insert') then insert_sample(e) end
     ImGui.PopStyleColor(ctx, 3)
     if ImGui.IsItemHovered(ctx, ImGui.HoveredFlags_AllowWhenDisabled) then
@@ -1767,12 +1793,12 @@ end
 local function draw_footer()
   local start_x = ImGui.GetCursorPosX(ctx)
   local avail = ImGui.GetContentRegionAvail(ctx)
-  local settings_w = button_width('Settings')
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
   local credit_w = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
   -- Narrow window: drop the credit and the shortcut hints so the count stays readable.
-  local show_credit = avail - settings_w - 16 - credit_w >= 200
-  local credit_x = show_credit and (start_x + avail - settings_w - 16 - credit_w) or (start_x + avail - settings_w)
+  local show_credit = avail - credit_w >= 200
+  local credit_x = show_credit and (start_x + avail - credit_w) or (start_x + avail + 16)
 
   local text, col
   if state.toast and r.time_precise() - state.toast_t < 4 then
@@ -1807,8 +1833,7 @@ local function draw_footer()
     ImGui.SameLine(ctx, 0, 0)
     ImGui.TextColored(ctx, settings.col_accent, credit_name)
   end
-  ImGui.SameLine(ctx, start_x + avail - settings_w)
-  if ImGui.Button(ctx, 'Settings') then state.open_settings = true end
+  ImGui.PopFont(ctx)
 end
 
 ------------------------------------------------------------------------
@@ -1851,7 +1876,7 @@ local function draw_empty_state(h)
     ImGui.SetCursorScreenPos(ctx, cx - bw / 2, by)
     ImGui.PushStyleColor(ctx, ImGui.Col_Button, with_alpha(settings.col_accent, 0.85))
     ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, lighten(settings.col_accent, 0.15))
-    ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0x101214FF)
+    ImGui.PushStyleColor(ctx, ImGui.Col_Text, THEME.on_accent)
     if ImGui.Button(ctx, 'Add sample folder') then browse_for_folder() end
     ImGui.PopStyleColor(ctx, 3)
     centered('or drag folders here from ' .. FILE_MANAGER, by + ImGui.GetFrameHeight(ctx) + 10, dim_text(0.35))
@@ -1919,7 +1944,7 @@ local function draw_settings_modal()
   ImGui.SeparatorText(ctx, 'Preview')
   _, s.autoplay = ImGui.Checkbox(ctx, 'Play samples when you select them', s.autoplay)
   if not HAS_PREVIEW then
-    ImGui.TextColored(ctx, 0xFF8A7AFF, 'The SWS extension is not installed: previewing is disabled.')
+    ImGui.TextColored(ctx, THEME.error, 'The SWS extension is not installed: previewing is disabled.')
   end
   ImGui.TextDisabled(ctx, 'MIDI files play through the selected track\'s instrument.')
 

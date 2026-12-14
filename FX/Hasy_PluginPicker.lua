@@ -1,10 +1,11 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.9
+-- @version 0.4.0
 -- @changelog
---   No highlight on the search box, and no selection ring on a tile until you click one or use the arrow keys.
---   Narrow windows: the footer credit moves to its own row instead of overlapping the "i" button,
---   and the search hint shortens to fit.
+--   Same look as the other Hasy scripts: shared colors, font size (14) and spacing.
+--   Header and footer now match Track Templates: the Settings gear sits next to the search box,
+--   and the footer shows the plugin count on the left and the credit on the right (hover the count for all shortcuts).
+--   Colors and font size still on the old defaults move to the new ones; colors you picked yourself are kept.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -15,7 +16,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.9'
+local VERSION = '0.4.0'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -104,16 +105,17 @@ end
 local DEFAULT_COLORS = {
   col_accent     = 0x00B8EBFF,
   col_bg         = 0x101112FF,
-  col_frame      = 0x2C2D31FF,
-  col_tile       = 0x2A2B2FFF,
-  col_tile_hover = 0x36383DFF,
-  col_text       = 0xE4E4E4FF,
+  col_panel      = 0x232428FF,
+  col_frame      = 0x2E2F34FF,
+  col_text       = 0xE6E6E6FF,
+  col_tile       = 0x232428FF,
+  col_tile_hover = 0x2E2F34FF,
 }
 
 local DEFAULT_SETTINGS = {
   win_w = 1100, win_h = 760,
   open_at_mouse = true,
-  font_size = 15,
+  font_size = 14,
   tile_width = 190,      -- minimum tile width; tiles stretch to fill the row
   tile_spacing = 14,
   image_aspect = 0.68,   -- image height / tile width
@@ -137,6 +139,20 @@ for k, v in pairs(DEFAULT_SETTINGS) do
   if settings[k] == nil then settings[k] = v end
 end
 settings.image_fill = nil -- replaced by image_style in 0.2.0
+-- 0.4.0: shared look with the other Hasy scripts. Values still on the old
+-- defaults move to the new ones; anything you picked yourself is kept.
+if (settings.style_rev or 0) < 1 then
+  local old = { font_size = 15, col_frame = 0x2C2D31FF, col_text = 0xE4E4E4FF,
+    col_tile = 0x2A2B2FFF, col_tile_hover = 0x36383DFF }
+  for k, v in pairs(old) do
+    -- colors can be saved as signed numbers, so compare the low 32 bits
+    local cur = settings[k]
+    if math.type(cur) == 'integer' and (cur & 0xFFFFFFFF) == (v & 0xFFFFFFFF) then
+      settings[k] = DEFAULT_SETTINGS[k]
+    end
+  end
+  settings.style_rev = 1
+end
 settings.pinned, settings.pin_x, settings.pin_y, settings.last_dock_id = nil, nil, nil, nil -- no longer used
 
 local function save_settings() write_table(SETTINGS_FILE, settings) end
@@ -277,13 +293,25 @@ local function lighten(c, amt)
   return pack_col(f(cr), f(cg), f(cb), ca)
 end
 
+------------------------------------------------------------------------
+-- Signature look (keep this block identical in every Hasy script)
+------------------------------------------------------------------------
+local THEME = {
+  error     = 0xE0705AFF, -- errors, missing files, destructive actions
+  star      = 0xF5C542FF, -- favorites
+  on_accent = 0x101214FF, -- text drawn on an accent fill
+}
+-- Type scale, as multiples of the font size setting.
+local FS = { tiny = 0.74, small = 0.82, body = 1, head = 1.2, display = 1.6 }
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
+
 local function push_theme()
   local s = settings
   local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
   local colors = {
     { ImGui.Col_WindowBg, bg },
-    { ImGui.Col_PopupBg, lighten(bg, 0.04) },
     { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_PopupBg, lighten(s.col_panel, 0.03) },
     { ImGui.Col_Text, tx },
     { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
     { ImGui.Col_FrameBg, fr },
@@ -292,31 +320,36 @@ local function push_theme()
     { ImGui.Col_Button, fr },
     { ImGui.Col_ButtonHovered, lighten(fr, 0.08) },
     { ImGui.Col_ButtonActive, with_alpha(a, 0.45) },
-    { ImGui.Col_Header, with_alpha(a, 0.30) },
-    { ImGui.Col_HeaderHovered, with_alpha(a, 0.20) },
-    { ImGui.Col_HeaderActive, with_alpha(a, 0.45) },
+    { ImGui.Col_Header, with_alpha(a, 0.22) },
+    { ImGui.Col_HeaderHovered, with_alpha(tx, 0.06) },
+    { ImGui.Col_HeaderActive, with_alpha(a, 0.32) },
     { ImGui.Col_CheckMark, a },
     { ImGui.Col_SliderGrab, a },
     { ImGui.Col_SliderGrabActive, lighten(a, 0.2) },
-    { ImGui.Col_Border, with_alpha(tx, 0.10) },
-    { ImGui.Col_Separator, with_alpha(tx, 0.10) },
+    { ImGui.Col_Border, with_alpha(tx, 0.08) },
+    { ImGui.Col_Separator, with_alpha(tx, 0.08) },
     { ImGui.Col_ScrollbarBg, 0 },
-    { ImGui.Col_ScrollbarGrab, with_alpha(tx, 0.15) },
-    { ImGui.Col_ScrollbarGrabHovered, with_alpha(tx, 0.25) },
-    { ImGui.Col_ScrollbarGrabActive, with_alpha(tx, 0.35) },
+    { ImGui.Col_ScrollbarGrab, with_alpha(tx, 0.14) },
+    { ImGui.Col_ScrollbarGrabHovered, with_alpha(tx, 0.24) },
+    { ImGui.Col_ScrollbarGrabActive, with_alpha(tx, 0.34) },
     { ImGui.Col_TitleBg, bg },
-    { ImGui.Col_TitleBgActive, lighten(bg, 0.05) },
+    { ImGui.Col_TitleBgActive, lighten(bg, 0.04) },
     { ImGui.Col_TitleBgCollapsed, bg },
     { ImGui.Col_Tab, bg },
     { ImGui.Col_TabHovered, lighten(bg, 0.08) },
     { ImGui.Col_TabSelected, lighten(bg, 0.05) },
-    { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
+    { ImGui.Col_TableHeaderBg, 0 },
+    { ImGui.Col_TableRowBg, 0 },
+    { ImGui.Col_TableRowBgAlt, with_alpha(tx, 0.022) },
+    { ImGui.Col_TableBorderLight, with_alpha(tx, 0.06) },
+    { ImGui.Col_TableBorderStrong, with_alpha(tx, 0.08) },
     { ImGui.Col_ModalWindowDimBg, 0x00000080 },
     { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
     { ImGui.Col_DragDropTarget, a },
-    { ImGui.Col_ResizeGrip, with_alpha(tx, 0.08) },
+    { ImGui.Col_ResizeGrip, 0 },
     { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
     { ImGui.Col_ResizeGripActive, a },
+    { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
   }
   for _, c in ipairs(colors) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
   local vars = {
@@ -327,9 +360,12 @@ local function push_theme()
     { ImGui.StyleVar_GrabRounding, 6 },
     { ImGui.StyleVar_ScrollbarRounding, 8 },
     { ImGui.StyleVar_ScrollbarSize, 10 },
-    { ImGui.StyleVar_WindowPadding, 16, 14 },
-    { ImGui.StyleVar_FramePadding, 12, 7 },
+    { ImGui.StyleVar_WindowPadding, 12, 12 },
+    { ImGui.StyleVar_FramePadding, 10, 6 },
     { ImGui.StyleVar_ItemSpacing, 8, 8 },
+    { ImGui.StyleVar_IndentSpacing, 14 },
+    { ImGui.StyleVar_WindowBorderSize, 0 },
+    { ImGui.StyleVar_PopupBorderSize, 1 },
   }
   for _, v in ipairs(vars) do ImGui.PushStyleVar(ctx, v[1], v[2], v[3]) end
   return #colors, #vars
@@ -463,7 +499,7 @@ local function drop_target_under_mouse()
   return nil
 end
 
-local REMOVE_COLOR = 0xFF7A6EFF
+local REMOVE_COLOR = THEME.error
 
 -- Dropping a tile on a group tab adds it, or removes it if it's already in that group.
 local function toggle_plugin_group(p, g)
@@ -1378,7 +1414,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
     local px2 = x + w - 6
     local px1 = px2 - tw - 12
     ImGui.DrawList_AddRectFilled(dl, px1, y + 6, px2, y + 8 + line_h, with_alpha(s.col_accent, 0.92), line_h)
-    ImGui.DrawList_AddText(dl, px1 + 6, y + 7, 0x101010FF, label)
+    ImGui.DrawList_AddText(dl, px1 + 6, y + 7, THEME.on_accent, label)
   end
   if s.show_type_badge then
     local t = p._type
@@ -1413,17 +1449,32 @@ local function button_width(label)
   return ImGui.CalcTextSize(ctx, label) + pad_x * 2
 end
 
--- Square button with a drawn icon ('plus' or 'pencil') instead of text.
+-- Square button with a drawn icon ('plus', 'pencil' or 'gear'), same look as
+-- the icon buttons in the other Hasy scripts.
 local function icon_button(id, kind, tooltip)
   local sz = ImGui.GetFrameHeight(ctx)
-  local pressed = ImGui.Button(ctx, '##' .. id, sz, sz)
-  if tooltip then ImGui.SetItemTooltip(ctx, tooltip) end
+  local pressed = ImGui.InvisibleButton(ctx, '##' .. id, sz, sz)
+  local hovered, active = ImGui.IsItemHovered(ctx), ImGui.IsItemActive(ctx)
+  if tooltip and hovered then ImGui.SetTooltip(ctx, tooltip) end
   local x1, y1 = ImGui.GetItemRectMin(ctx)
   local dl = ImGui.GetWindowDrawList(ctx)
-  local col = ImGui.GetStyleColor(ctx, ImGui.Col_Text)
+  local fr = settings.col_frame
+  local bgc = active and with_alpha(settings.col_accent, 0.35) or (hovered and lighten(fr, 0.08) or fr)
+  ImGui.DrawList_AddRectFilled(dl, x1, y1, x1 + sz, y1 + sz, bgc, 6)
+  local col = hovered and settings.col_text or with_alpha(settings.col_text, 0.75)
   local cx, cy = x1 + sz / 2, y1 + sz / 2
   local k = sz * 0.26
-  if kind == 'plus' then
+  if kind == 'gear' then
+    local g = sz * 0.62
+    local ro, ri = g * 0.42, g * 0.3
+    for i = 0, 7 do
+      local a = i * math.pi / 4
+      ImGui.DrawList_AddLine(dl, cx + math.cos(a) * ri, cy + math.sin(a) * ri,
+        cx + math.cos(a) * ro, cy + math.sin(a) * ro, col, 2.2)
+    end
+    ImGui.DrawList_AddCircle(dl, cx, cy, ri, col, 0, 1.6)
+    ImGui.DrawList_AddCircle(dl, cx, cy, g * 0.11, col, 0, 1.3)
+  elseif kind == 'plus' then
     ImGui.DrawList_AddLine(dl, cx - k, cy, cx + k, cy, col, 2)
     ImGui.DrawList_AddLine(dl, cx, cy - k, cx, cy + k, col, 2)
   elseif kind == 'pencil' then
@@ -1436,11 +1487,6 @@ local function icon_button(id, kind, tooltip)
       ax - d, ay - d, ax + d, ay + d, bx + d, by + d, bx - d, by - d, col)
     ImGui.DrawList_AddTriangleFilled(dl,
       bx - d, by - d, bx + d, by + d, cx - k, cy + k, col)
-  elseif kind == 'info' then
-    local rad = sz * 0.30
-    ImGui.DrawList_AddCircle(dl, cx, cy, rad, col, 0, 1.5)
-    ImGui.DrawList_AddCircleFilled(dl, cx, cy - rad * 0.45, 1.6, col)
-    ImGui.DrawList_AddLine(dl, cx, cy - rad * 0.08, cx, cy + rad * 0.55, col, 2)
   end
   return pressed
 end
@@ -1469,7 +1515,8 @@ local function draw_header()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
   if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
 
-  local search_w = avail - add_w - edit_w - sp * 2
+  local gear_w = add_w
+  local search_w = avail - add_w - edit_w - gear_w - sp * 3
   local pad_x = ImGui.GetStyleVar(ctx, ImGui.StyleVar_FramePadding)
   local hint = 'Search...   (!group to filter, Tab to switch group)'
   for _, h in ipairs({ hint, 'Search...   (!group, Tab: next group)', 'Search...' }) do
@@ -1485,6 +1532,8 @@ local function draw_header()
   if icon_button('add_plugin', 'plus', 'Add plugins') then state.open_add = true end
   ImGui.SameLine(ctx)
   if icon_button('edit_groups', 'pencil', 'Edit groups: add, rename, reorder, delete') then state.open_groups = true end
+  ImGui.SameLine(ctx)
+  if icon_button('settings', 'gear', 'Settings') then state.open_settings = true end
 end
 
 local function tab_button(label, selected, id)
@@ -1812,71 +1861,44 @@ local function draw_shortcuts_tooltip()
   ImGui.EndTooltip(ctx)
 end
 
-local CREDIT_PRE, CREDIT_NAME = 'Created by ', 'Hasy Miller'
-local CREDIT_GAP = 20
+local function footer_height() return ImGui.GetFrameHeight(ctx) + 8 end
 
--- The footer is one row when everything fits; otherwise the credit gets its own row.
-local function footer_layout(n_shown)
-  local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
-  local avail = ImGui.GetContentRegionAvail(ctx)
-  local L = {
-    sp = sp, avail = avail,
-    info_w = ImGui.GetFrameHeight(ctx),
-    settings_w = button_width('Settings'),
-    count = ('%d / %d'):format(n_shown, #lib.plugins),
-    credit_w = ImGui.CalcTextSize(ctx, CREDIT_PRE) + ImGui.CalcTextSize(ctx, CREDIT_NAME),
-  }
-  L.count_w = ImGui.CalcTextSize(ctx, L.count)
-  local need = L.info_w + CREDIT_GAP + L.credit_w + CREDIT_GAP + L.count_w + sp + L.settings_w
-  L.two_rows = need > avail
-  L.height = ImGui.GetFrameHeightWithSpacing(ctx) * (L.two_rows and 2 or 1)
-  return L
-end
-
-local function draw_footer(L)
-  local sp, avail = L.sp, L.avail
+-- Same footer as the other Hasy scripts: status (or the latest message) on the
+-- left in small type, the credit on the right. Hover the status for all shortcuts.
+local function draw_footer(n_shown, compact)
   local start_x = ImGui.GetCursorPosX(ctx)
-  local settings_w, count, count_w, credit_w = L.settings_w, L.count, L.count_w, L.credit_w
-  local credit_gap = CREDIT_GAP
-  local right_x = start_x + avail - settings_w - count_w - sp -- where the count starts
-  local credit_x = L.two_rows and right_x or (right_x - credit_gap - credit_w)
-
-  -- all shortcuts live in the tooltip of the "i" button
-  ImGui.PushStyleColor(ctx, ImGui.Col_Button, 0)
-  icon_button('shortcuts', 'info')
-  ImGui.PopStyleColor(ctx)
-  if ImGui.IsItemHovered(ctx) or ImGui.IsItemActive(ctx) then draw_shortcuts_tooltip() end
-
-  if state.toast and r.time_precise() - state.toast_t < 5 then
-    ImGui.SameLine(ctx)
-    local text_max = credit_x - ImGui.GetCursorPosX(ctx) - credit_gap
-    ImGui.AlignTextToFramePadding(ctx)
-    local cx, cy = ImGui.GetCursorScreenPos(ctx)
-    ImGui.PushClipRect(ctx, cx, cy, cx + text_max, cy + ImGui.GetFrameHeight(ctx), true)
-    ImGui.TextColored(ctx, settings.col_accent, state.toast)
-    ImGui.PopClipRect(ctx)
+  local avail = ImGui.GetContentRegionAvail(ctx)
+  local text, col
+  if state.toast and r.time_precise() - state.toast_t < 4 then
+    text, col = state.toast, settings.col_accent
+  else
+    col = with_alpha(settings.col_text, 0.4)
+    text = ('%d / %d plugins'):format(n_shown, #lib.plugins)
+    if not compact then text = text .. '   |   Double-click: insert   |   Opt/Alt: on items   |   Hover here for all shortcuts' end
   end
-
-  if not L.two_rows then
-    ImGui.SameLine(ctx, credit_x)
-    ImGui.TextDisabled(ctx, CREDIT_PRE)
-    ImGui.SameLine(ctx, 0, 0)
-    ImGui.TextColored(ctx, settings.col_accent, CREDIT_NAME)
-  end
-
-  ImGui.SameLine(ctx, right_x)
+  ImGui.PushFont(ctx, nil, fs(FS.small))
+  local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
+  local cw = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
+  local show_credit = avail - cw > 140
+  local text_w = avail - (show_credit and cw + 16 or 0)
   ImGui.AlignTextToFramePadding(ctx)
-  ImGui.TextDisabled(ctx, count)
-  ImGui.SameLine(ctx, start_x + avail - settings_w)
-  if ImGui.Button(ctx, 'Settings') then state.open_settings = true end
-
-  if L.two_rows then -- narrow window: credit on its own row, centered
-    ImGui.SetCursorPosX(ctx, start_x + math.max(0, (avail - credit_w) / 2))
-    ImGui.AlignTextToFramePadding(ctx)
-    ImGui.TextDisabled(ctx, CREDIT_PRE)
-    ImGui.SameLine(ctx, 0, 0)
-    ImGui.TextColored(ctx, settings.col_accent, CREDIT_NAME)
+  local cx, cy = ImGui.GetCursorScreenPos(ctx)
+  ImGui.PushClipRect(ctx, cx, cy, cx + text_w, cy + ImGui.GetFrameHeight(ctx), true)
+  ImGui.TextColored(ctx, col, text)
+  ImGui.PopClipRect(ctx)
+  if ImGui.IsMouseHoveringRect(ctx, cx, cy, cx + math.min(text_w, ImGui.CalcTextSize(ctx, text)), cy + ImGui.GetFrameHeight(ctx))
+    and not any_popup_open() then
+    ImGui.PopFont(ctx)
+    draw_shortcuts_tooltip()
+    ImGui.PushFont(ctx, nil, fs(FS.small))
   end
+  if show_credit then
+    ImGui.SameLine(ctx, start_x + avail - cw)
+    ImGui.TextDisabled(ctx, credit_pre)
+    ImGui.SameLine(ctx, 0, 0)
+    ImGui.TextColored(ctx, settings.col_accent, credit_name)
+  end
+  ImGui.PopFont(ctx)
 end
 
 ------------------------------------------------------------------------
@@ -2172,7 +2194,7 @@ local function draw_groups_modal()
       end
       state.new_group = ''
     end
-    if state.group_msg then ImGui.TextColored(ctx, 0xFF8A70FF, state.group_msg) end
+    if state.group_msg then ImGui.TextColored(ctx, THEME.error, state.group_msg) end
     ImGui.Separator(ctx)
     if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then ImGui.CloseCurrentPopup(ctx) end
     ImGui.EndPopup(ctx)
@@ -2221,7 +2243,7 @@ local function draw_settings_modal()
 
   ImGui.SeparatorText(ctx, 'Screenshots')
   if not HAS_JS then
-    ImGui.TextColored(ctx, 0xFF7070FF, 'js_ReaScriptAPI is not installed: screenshots are disabled.')
+    ImGui.TextColored(ctx, THEME.error, 'js_ReaScriptAPI is not installed: screenshots are disabled.')
   end
   ImGui.SetNextItemWidth(ctx, W); _, s.capture_delay = ImGui.SliderDouble(ctx, 'Wait before capture', s.capture_delay, 0.3, 6, '%.1f s')
   if IS_MAC then
@@ -2248,8 +2270,9 @@ local function draw_settings_modal()
   ImGui.SeparatorText(ctx, 'Colors')
   local cflags = ImGui.ColorEditFlags_NoInputs
   local color_rows = {
-    { 'col_accent', 'Accent' }, { 'col_bg', 'Background' }, { 'col_frame', 'Buttons / fields' },
-    { 'col_tile', 'Tile' }, { 'col_tile_hover', 'Tile (hover)' }, { 'col_text', 'Text' },
+    { 'col_accent', 'Accent' }, { 'col_bg', 'Background' }, { 'col_panel', 'Panels' },
+    { 'col_frame', 'Buttons / fields' }, { 'col_text', 'Text' }, { 'col_tile', 'Tile' },
+    { 'col_tile_hover', 'Tile (hover)' },
   }
   for i, c in ipairs(color_rows) do
     if i % 3 ~= 1 then ImGui.SameLine(ctx, ((i - 1) % 3) * 170 + 16) end
@@ -2383,10 +2406,9 @@ local function draw_main()
     draw_header()
     draw_tabs()
     ImGui.Separator(ctx)
-    local footer = footer_layout(#list)
     local _, avail_h = ImGui.GetContentRegionAvail(ctx)
-    draw_grid(list, avail_h - footer.height)
-    draw_footer(footer)
+    draw_grid(list, avail_h - footer_height())
+    draw_footer(#list, win_w < 560)
 
     draw_add_modal(win_w, win_h)
     draw_rename_modal()

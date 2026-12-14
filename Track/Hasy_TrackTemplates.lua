@@ -1,8 +1,8 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.7
+-- @version 0.1.8
 -- @changelog
---   More padding inside the template list, so rows no longer touch its edges.
+--   Shared look with the other Hasy scripts: same theme and type scale.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -17,7 +17,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.7'
+local VERSION = '0.1.8'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -36,7 +36,7 @@ local TEMPLATE_DIR = r.GetResourcePath() .. '/TrackTemplates'
 ------------------------------------------------------------------------
 -- Colors
 ------------------------------------------------------------------------
-local COL = { error = 0xE0705AFF } -- the rest is filled in from the settings every frame
+local COL = {} -- filled in from the settings (and THEME) every frame
 
 ------------------------------------------------------------------------
 -- Settings
@@ -110,6 +110,7 @@ local function save_settings() write_table(SETTINGS_FILE, settings) end
 local function sync_colors()
   COL.accent, COL.bg, COL.panel = settings.col_accent, settings.col_bg, settings.col_panel
   COL.frame, COL.text = settings.col_frame, settings.col_text
+  COL.error = 0xE0705AFF -- same as THEME.error
 end
 sync_colors()
 
@@ -578,14 +579,27 @@ end
 local ctx = ImGui.CreateContext(SCRIPT_NAME)
 local pending -- actions run outside the ImGui frame
 
+------------------------------------------------------------------------
+-- Signature look (keep this block identical in every Hasy script)
+------------------------------------------------------------------------
+local THEME = {
+  error     = 0xE0705AFF, -- errors, missing files, destructive actions
+  star      = 0xF5C542FF, -- favorites
+  on_accent = 0x101214FF, -- text drawn on an accent fill
+}
+-- Type scale, as multiples of the font size setting.
+local FS = { tiny = 0.74, small = 0.82, body = 1, head = 1.2, display = 1.6 }
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
+
 local function push_theme()
-  local a, bg, fr, tx = COL.accent, COL.bg, COL.frame, COL.text
+  local s = settings
+  local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
   local colors = {
     { ImGui.Col_WindowBg, bg },
-    { ImGui.Col_ChildBg, COL.panel },
-    { ImGui.Col_PopupBg, lighten(COL.panel, 0.03) },
+    { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_PopupBg, lighten(s.col_panel, 0.03) },
     { ImGui.Col_Text, tx },
-    { ImGui.Col_TextDisabled, dim_text(0.45) },
+    { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
     { ImGui.Col_FrameBg, fr },
     { ImGui.Col_FrameBgHovered, lighten(fr, 0.06) },
     { ImGui.Col_FrameBgActive, lighten(fr, 0.10) },
@@ -595,6 +609,9 @@ local function push_theme()
     { ImGui.Col_Header, with_alpha(a, 0.22) },
     { ImGui.Col_HeaderHovered, with_alpha(tx, 0.06) },
     { ImGui.Col_HeaderActive, with_alpha(a, 0.32) },
+    { ImGui.Col_CheckMark, a },
+    { ImGui.Col_SliderGrab, a },
+    { ImGui.Col_SliderGrabActive, lighten(a, 0.2) },
     { ImGui.Col_Border, with_alpha(tx, 0.08) },
     { ImGui.Col_Separator, with_alpha(tx, 0.08) },
     { ImGui.Col_ScrollbarBg, 0 },
@@ -604,7 +621,17 @@ local function push_theme()
     { ImGui.Col_TitleBg, bg },
     { ImGui.Col_TitleBgActive, lighten(bg, 0.04) },
     { ImGui.Col_TitleBgCollapsed, bg },
+    { ImGui.Col_Tab, bg },
+    { ImGui.Col_TabHovered, lighten(bg, 0.08) },
+    { ImGui.Col_TabSelected, lighten(bg, 0.05) },
+    { ImGui.Col_TableHeaderBg, 0 },
+    { ImGui.Col_TableRowBg, 0 },
+    { ImGui.Col_TableRowBgAlt, with_alpha(tx, 0.022) },
+    { ImGui.Col_TableBorderLight, with_alpha(tx, 0.06) },
+    { ImGui.Col_TableBorderStrong, with_alpha(tx, 0.08) },
+    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
     { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
+    { ImGui.Col_DragDropTarget, a },
     { ImGui.Col_ResizeGrip, 0 },
     { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
     { ImGui.Col_ResizeGripActive, a },
@@ -616,11 +643,13 @@ local function push_theme()
     { ImGui.StyleVar_ChildRounding, 8 },
     { ImGui.StyleVar_FrameRounding, 6 },
     { ImGui.StyleVar_PopupRounding, 8 },
+    { ImGui.StyleVar_GrabRounding, 6 },
     { ImGui.StyleVar_ScrollbarRounding, 8 },
     { ImGui.StyleVar_ScrollbarSize, 10 },
     { ImGui.StyleVar_WindowPadding, 12, 12 },
     { ImGui.StyleVar_FramePadding, 10, 6 },
     { ImGui.StyleVar_ItemSpacing, 8, 8 },
+    { ImGui.StyleVar_IndentSpacing, 14 },
     { ImGui.StyleVar_WindowBorderSize, 0 },
     { ImGui.StyleVar_PopupBorderSize, 1 },
   }
@@ -628,7 +657,6 @@ local function push_theme()
   return #colors, #vars
 end
 
-local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
 
 -- Runs an action on a template; closes the window afterwards unless it is
 -- docked, Shift is held or closing is turned off in the settings.
@@ -1005,7 +1033,7 @@ local function draw_folder_row(row, step, first)
   local col = hovered and COL.text or dim_text(0.55)
   local cy = y1 + h / 2
   if not row.flat then draw_triangle(dl, x1 + indent + step / 2, cy, fs(0.22), not folded, col) end
-  ImGui.PushFont(ctx, nil, fs(0.82))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local label = (row.flat and folder_label(f.rel) or f.name):upper()
   local count = tostring(row.count)
   local cw, th = ImGui.CalcTextSize(ctx, count)
@@ -1087,7 +1115,9 @@ local function draw_list(docked, h)
   state.drop_folder = nil
   -- Keep the rows off the panel's rounded edges.
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 10, 8)
+  ImGui.PushStyleColor(ctx, ImGui.Col_ChildBg, COL.panel)
   local visible = ImGui.BeginChild(ctx, '##list', 0, h, ImGui.ChildFlags_AlwaysUseWindowPadding)
+  ImGui.PopStyleColor(ctx)
   ImGui.PopStyleVar(ctx)
   if not visible then return end
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 8, 2)
@@ -1168,7 +1198,7 @@ local function draw_footer(compact)
     text = plural(#state.list, 'template')
     if not compact then text = text .. '   |   Double-click: insert   |   Opt/Alt: apply to selected   |   Drag onto a track: apply' end
   end
-  ImGui.PushFont(ctx, nil, fs(0.82))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
   local cw = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
   local show_credit = avail - cw > 140

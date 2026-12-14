@@ -1,8 +1,8 @@
 -- @description Project Dashboard - recent projects, pins, templates and new projects in one place
 -- @author Hasy Miller
--- @version 0.2.5
+-- @version 0.2.6
 -- @changelog
---   Fixed Rename and New folder saving the old name when you click the button instead of pressing Enter.
+--   Shared look with the other Hasy scripts: same theme and a consistent type scale.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A start screen for REAPER.
@@ -14,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Project Dashboard'
-local VERSION = '0.2.5'
+local VERSION = '0.2.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Project Dashboard needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -579,13 +579,25 @@ end
 
 local function dim_text(a) return with_alpha(settings.col_text, a or 0.45) end
 
+------------------------------------------------------------------------
+-- Signature look (keep this block identical in every Hasy script)
+------------------------------------------------------------------------
+local THEME = {
+  error     = 0xE0705AFF, -- errors, missing files, destructive actions
+  star      = 0xF5C542FF, -- favorites
+  on_accent = 0x101214FF, -- text drawn on an accent fill
+}
+-- Type scale, as multiples of the font size setting.
+local FS = { tiny = 0.74, small = 0.82, body = 1, head = 1.2, display = 1.6 }
+local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
+
 local function push_theme()
   local s = settings
   local a, bg, fr, tx = s.col_accent, s.col_bg, s.col_frame, s.col_text
   local colors = {
     { ImGui.Col_WindowBg, bg },
-    { ImGui.Col_PopupBg, lighten(bg, 0.05) },
     { ImGui.Col_ChildBg, 0 },
+    { ImGui.Col_PopupBg, lighten(s.col_panel, 0.03) },
     { ImGui.Col_Text, tx },
     { ImGui.Col_TextDisabled, with_alpha(tx, 0.45) },
     { ImGui.Col_FrameBg, fr },
@@ -594,9 +606,9 @@ local function push_theme()
     { ImGui.Col_Button, fr },
     { ImGui.Col_ButtonHovered, lighten(fr, 0.08) },
     { ImGui.Col_ButtonActive, with_alpha(a, 0.45) },
-    { ImGui.Col_Header, with_alpha(a, 0.18) },
-    { ImGui.Col_HeaderHovered, with_alpha(tx, 0.05) },
-    { ImGui.Col_HeaderActive, with_alpha(a, 0.28) },
+    { ImGui.Col_Header, with_alpha(a, 0.22) },
+    { ImGui.Col_HeaderHovered, with_alpha(tx, 0.06) },
+    { ImGui.Col_HeaderActive, with_alpha(a, 0.32) },
     { ImGui.Col_CheckMark, a },
     { ImGui.Col_SliderGrab, a },
     { ImGui.Col_SliderGrabActive, lighten(a, 0.2) },
@@ -609,14 +621,20 @@ local function push_theme()
     { ImGui.Col_TitleBg, bg },
     { ImGui.Col_TitleBgActive, lighten(bg, 0.04) },
     { ImGui.Col_TitleBgCollapsed, bg },
-    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
-    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
-    { ImGui.Col_ResizeGrip, 0 },
-    { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
-    { ImGui.Col_ResizeGripActive, a },
     { ImGui.Col_Tab, bg },
     { ImGui.Col_TabHovered, lighten(bg, 0.08) },
     { ImGui.Col_TabSelected, lighten(bg, 0.05) },
+    { ImGui.Col_TableHeaderBg, 0 },
+    { ImGui.Col_TableRowBg, 0 },
+    { ImGui.Col_TableRowBgAlt, with_alpha(tx, 0.022) },
+    { ImGui.Col_TableBorderLight, with_alpha(tx, 0.06) },
+    { ImGui.Col_TableBorderStrong, with_alpha(tx, 0.08) },
+    { ImGui.Col_ModalWindowDimBg, 0x00000080 },
+    { ImGui.Col_TextSelectedBg, with_alpha(a, 0.35) },
+    { ImGui.Col_DragDropTarget, a },
+    { ImGui.Col_ResizeGrip, 0 },
+    { ImGui.Col_ResizeGripHovered, with_alpha(a, 0.6) },
+    { ImGui.Col_ResizeGripActive, a },
     { ImGui.Col_DockingPreview, with_alpha(a, 0.5) },
   }
   for _, c in ipairs(colors) do ImGui.PushStyleColor(ctx, c[1], c[2]) end
@@ -631,6 +649,7 @@ local function push_theme()
     { ImGui.StyleVar_WindowPadding, 12, 12 },
     { ImGui.StyleVar_FramePadding, 10, 6 },
     { ImGui.StyleVar_ItemSpacing, 8, 8 },
+    { ImGui.StyleVar_IndentSpacing, 14 },
     { ImGui.StyleVar_WindowBorderSize, 0 },
     { ImGui.StyleVar_PopupBorderSize, 1 },
   }
@@ -638,7 +657,6 @@ local function push_theme()
   return #colors, #vars
 end
 
-local function fs(mult) return math.floor(settings.font_size * mult + 0.5) end
 
 -- Text in another size (and optionally bold).
 local function text_sized(text, mult, bold, col)
@@ -648,7 +666,7 @@ local function text_sized(text, mult, bold, col)
 end
 
 local function eyebrow(text)
-  ImGui.PushFont(ctx, font_bold, fs(0.74))
+  ImGui.PushFont(ctx, font_bold, fs(FS.tiny))
   ImGui.TextColored(ctx, dim_text(0.5), text:upper())
   ImGui.PopFont(ctx)
 end
@@ -676,7 +694,7 @@ local function primary_button(label, w, h)
   ImGui.PushStyleColor(ctx, ImGui.Col_Button, a)
   ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, lighten(a, 0.15))
   ImGui.PushStyleColor(ctx, ImGui.Col_ButtonActive, lighten(a, 0.28))
-  ImGui.PushStyleColor(ctx, ImGui.Col_Text, 0x101214FF)
+  ImGui.PushStyleColor(ctx, ImGui.Col_Text, THEME.on_accent)
   local pressed = ImGui.Button(ctx, label, w or 0, h or 0)
   ImGui.PopStyleColor(ctx, 4)
   return pressed
@@ -1396,7 +1414,7 @@ local function draw_context_menu(e)
 end
 
 local function pill(dl, x2, cy, text, col)
-  ImGui.PushFont(ctx, font_bold, fs(0.7))
+  ImGui.PushFont(ctx, font_bold, fs(FS.tiny))
   local tw, th = ImGui.CalcTextSize(ctx, text)
   local px, py = 6, 2
   local x1 = x2 - tw - px * 2
@@ -1450,7 +1468,7 @@ local function draw_row(e, i, selected)
   end
   local age = e.template and (e.sub or '') or fmt_age(when)
   if age ~= '' then
-    ImGui.PushFont(ctx, nil, fs(0.82))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     local aw = ImGui.CalcTextSize(ctx, age)
     local max_aw = math.max(40, (x2 - tx) * 0.3)
     if aw > max_aw then age = fit_text(age, max_aw); aw = ImGui.CalcTextSize(ctx, age) end
@@ -1470,14 +1488,14 @@ local function draw_row(e, i, selected)
 
   local text_w = math.max(20, right - tx - 4)
   local name_col = gone and dim_text(0.45) or settings.col_text
-  ImGui.PushFont(ctx, font_bold, fs(0.98))
+  ImGui.PushFont(ctx, font_bold, fs(FS.body))
   local nlh = ImGui.GetTextLineHeight(ctx)
   local ny = cy - (nlh + lh * 0.85 + 2) / 2
   ImGui.DrawList_AddText(dl, tx, ny, name_col, fit_text(e.name, text_w))
   ImGui.PopFont(ctx)
-  ImGui.PushFont(ctx, nil, fs(0.84))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local sub = summary(e, t)
-  ImGui.DrawList_AddText(dl, tx, ny + nlh + 2, gone and 0xE0705AFF or dim_text(0.5), fit_text(sub, text_w))
+  ImGui.DrawList_AddText(dl, tx, ny + nlh + 2, gone and THEME.error or dim_text(0.5), fit_text(sub, text_w))
   ImGui.PopFont(ctx)
 end
 
@@ -1522,7 +1540,7 @@ end
 local function draw_track_map(e, t, w, max_rows)
   if not t or not t.track_list or #t.track_list == 0 then return end
   local dl = ImGui.GetWindowDrawList(ctx)
-  ImGui.PushFont(ctx, nil, fs(0.8))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local lh = ImGui.GetTextLineHeight(ctx)
   local rows = math.min(#t.track_list, max_rows)
   local x, y = ImGui.GetCursorScreenPos(ctx)
@@ -1572,11 +1590,11 @@ local function draw_details(e, w, compact)
     ImGui.SameLine(ctx, 0, 12)
     ImGui.BeginGroup(ctx)
     eyebrow(e.template and 'Template' or 'Selected project')
-    ImGui.PushFont(ctx, font_bold, fs(1.15))
+    ImGui.PushFont(ctx, font_bold, fs(FS.head))
     ImGui.Text(ctx, fit_text(e.name, w - size - 14))
     ImGui.PopFont(ctx)
-    ImGui.PushFont(ctx, nil, fs(0.86))
-    ImGui.TextColored(ctx, gone and 0xE0705AFF or dim_text(0.55), fit_text(summary(e, t), w - size - 14))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
+    ImGui.TextColored(ctx, gone and THEME.error or dim_text(0.55), fit_text(summary(e, t), w - size - 14))
     ImGui.PopFont(ctx)
     ImGui.EndGroup(ctx)
   else
@@ -1585,7 +1603,7 @@ local function draw_details(e, w, compact)
     local c = lib.covers[e.path]
     local custom = type(c) == 'string'
     local from_folder = c == nil and folder_cover[e.path]
-    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.PushStyleVar(ctx, ImGui.StyleVar_FramePadding, 4, 1)
     if link_button(custom and 'Change cover…' or 'Add cover image…') then later(choose_cover, e) end
     if custom then
@@ -1598,13 +1616,13 @@ local function draw_details(e, w, compact)
     end
     ImGui.PopStyleVar(ctx)
     ImGui.PopFont(ctx)
-    ImGui.PushFont(ctx, font_bold, fs(1.2))
+    ImGui.PushFont(ctx, font_bold, fs(FS.head))
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
     ImGui.Text(ctx, e.name)
     ImGui.PopTextWrapPos(ctx)
     ImGui.PopFont(ctx)
     if e.name ~= e.file_name then
-      ImGui.PushFont(ctx, nil, fs(0.8))
+      ImGui.PushFont(ctx, nil, fs(FS.small))
       ImGui.TextColored(ctx, dim_text(0.4), fit_text('File: ' .. basename(e.path), w))
       ImGui.PopFont(ctx)
     end
@@ -1612,7 +1630,7 @@ local function draw_details(e, w, compact)
 
   local sub = (t and t.notes and t.notes:match('^[^\n]+')) or (e.template and e.sub) or e.folder
   if sub and sub ~= e.name and not compact then
-    ImGui.PushFont(ctx, nil, fs(0.86))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
     ImGui.TextColored(ctx, dim_text(0.55), sub)
     ImGui.PopTextWrapPos(ctx)
@@ -1650,7 +1668,7 @@ local function draw_details(e, w, compact)
   -- facts
   if t and not t.bad then
     ImGui.Dummy(ctx, 0, 2)
-    ImGui.PushFont(ctx, nil, fs(0.86))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     local col_x = ImGui.GetCursorPosX(ctx) + math.min(110, w * 0.45)
     if compact then col_x = ImGui.GetCursorPosX(ctx) + math.min(100, w * 0.4) end
     meta_row('Tracks', tostring(t.tracks), col_x)
@@ -1668,7 +1686,7 @@ local function draw_details(e, w, compact)
     if t.notes and t.notes:find('\n') and not compact then
       ImGui.Dummy(ctx, 0, 2)
       eyebrow('Notes')
-      ImGui.PushFont(ctx, nil, fs(0.86))
+      ImGui.PushFont(ctx, nil, fs(FS.small))
       ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
       ImGui.TextColored(ctx, dim_text(0.7), t.notes)
       ImGui.PopTextWrapPos(ctx)
@@ -1683,7 +1701,7 @@ local function draw_details(e, w, compact)
   end
 
   ImGui.Dummy(ctx, 0, sp)
-  ImGui.PushFont(ctx, nil, fs(0.76))
+  ImGui.PushFont(ctx, nil, fs(FS.tiny))
   ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + w)
   ImGui.TextColored(ctx, dim_text(0.4), e.path)
   ImGui.PopTextWrapPos(ctx)
@@ -1739,10 +1757,10 @@ local function draw_resume(w)
     local lh = ImGui.GetTextLineHeight(ctx)
     ImGui.Dummy(ctx, 0, math.max(0, (cover - lh * 3.2) / 2 - 4))
     eyebrow('Pick up where you left off')
-    ImGui.PushFont(ctx, font_bold, fs(narrow and 1.1 or 1.3))
+    ImGui.PushFont(ctx, font_bold, fs(narrow and FS.head or FS.display))
     ImGui.Text(ctx, fit_text(e.name, tw))
     ImGui.PopFont(ctx)
-    ImGui.PushFont(ctx, nil, fs(0.84))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     local line = summary(e, t)
     if t and t.saved then line = line .. ' · saved ' .. fmt_age(t.saved):lower() end
     ImGui.TextColored(ctx, dim_text(0.55), fit_text(line, tw))
@@ -1847,10 +1865,10 @@ local function draw_sidebar(w, h)
   ImGui.PopStyleColor(ctx)
   if visible then
     ImGui.Indent(ctx, 6)
-    ImGui.PushFont(ctx, font_bold, fs(0.95))
+    ImGui.PushFont(ctx, font_bold, fs(FS.body))
     ImGui.Text(ctx, 'R E A P E R')
     ImGui.PopFont(ctx)
-    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.TextColored(ctx, dim_text(0.45), 'Project dashboard')
     ImGui.PopFont(ctx)
     ImGui.Unindent(ctx, 6)
@@ -1901,7 +1919,7 @@ local function draw_sidebar(w, h)
     if ImGui.BeginChild(ctx, '##folderlist', 0, math.max(row_h, avail_h - bottom_h)) then
       ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 0, 3)
       if #lib.folders == 0 then
-        ImGui.PushFont(ctx, nil, fs(0.8))
+        ImGui.PushFont(ctx, nil, fs(FS.small))
         ImGui.Indent(ctx, 6)
         ImGui.PushTextWrapPos(ctx, 0)
         ImGui.TextColored(ctx, dim_text(0.35), 'Group projects your way. Nothing moves on disk.')
@@ -1933,7 +1951,7 @@ local function draw_sidebar(w, h)
     ImGui.PopStyleColor(ctx)
 
     -- bottom
-    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.TextColored(ctx, dim_text(0.35), 'Your projects.')
     ImGui.TextColored(ctx, dim_text(0.35), 'Ready when you are.')
     ImGui.PopFont(ctx)
@@ -1976,7 +1994,7 @@ local function draw_heading(w)
   local fit_buttons = w - bw > 220
   local x0, y0 = ImGui.GetCursorPos(ctx)
   ImGui.BeginGroup(ctx)
-  ImGui.PushFont(ctx, font_bold, fs(1.7))
+  ImGui.PushFont(ctx, font_bold, fs(FS.display))
   ImGui.Text(ctx, t[1])
   ImGui.PopFont(ctx)
   ImGui.TextColored(ctx, dim_text(0.5), t[2])
@@ -2073,7 +2091,7 @@ local function draw_browse(w, h)
     if s ~= settings.sort then settings.sort = s; save_settings() end
   end
   if title_w + miss_w + sort_w + search_w + sp * 3 <= w then
-    ImGui.PushFont(ctx, font_bold, fs(0.95))
+    ImGui.PushFont(ctx, font_bold, fs(FS.body))
     ImGui.Text(ctx, section)
     ImGui.PopFont(ctx)
     ImGui.SameLine(ctx, ImGui.GetCursorStartPos(ctx) + w - search_w - (sort_w > 0 and (sort_w + sp) or 0) - miss_w)
@@ -2082,7 +2100,7 @@ local function draw_browse(w, h)
     draw_search(search_w)
   else
     if cur_folder and compact then -- no heading here, so say which folder this is
-      ImGui.PushFont(ctx, font_bold, fs(0.95))
+      ImGui.PushFont(ctx, font_bold, fs(FS.body))
       ImGui.Text(ctx, fit_text(cur_folder.name, w))
       ImGui.PopFont(ctx)
     end
@@ -2125,7 +2143,7 @@ local function draw_new_page(w, h)
   if link_button('←  Back to dashboard') then state.page = 'browse' end
   ImGui.Dummy(ctx, 0, 4)
   eyebrow('New project')
-  ImGui.PushFont(ctx, font_bold, fs(state.compact and 1.4 or 1.8))
+  ImGui.PushFont(ctx, font_bold, fs(state.compact and FS.head or FS.display))
   ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
   ImGui.Text(ctx, 'Make room for an idea.')
   ImGui.PopTextWrapPos(ctx)
@@ -2133,7 +2151,7 @@ local function draw_new_page(w, h)
   ImGui.Dummy(ctx, 0, 8)
 
   local function label(text)
-    ImGui.PushFont(ctx, nil, fs(0.84))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.TextColored(ctx, dim_text(0.6), text)
     ImGui.PopFont(ctx)
   end
@@ -2207,7 +2225,7 @@ local function draw_new_page(w, h)
 
   local name = safe_name(f.name)
   if name ~= '' then
-    ImGui.PushFont(ctx, nil, fs(0.78))
+    ImGui.PushFont(ctx, nil, fs(FS.tiny))
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
     ImGui.TextColored(ctx, dim_text(0.4), 'Saves as ' .. trim(f.folder) .. SEP .. name .. SEP .. name .. '.rpp')
     ImGui.PopTextWrapPos(ctx)
@@ -2223,10 +2241,10 @@ local function draw_new_page(w, h)
   end
   if f.error then
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
-    ImGui.TextColored(ctx, 0xF08A78FF, f.error)
+    ImGui.TextColored(ctx, THEME.error, f.error)
     ImGui.PopTextWrapPos(ctx)
   elseif not f.new_tab and r.IsProjectDirty(0) ~= 0 then
-    ImGui.PushFont(ctx, nil, fs(0.8))
+    ImGui.PushFont(ctx, nil, fs(FS.small))
     ImGui.PushTextWrapPos(ctx, ImGui.GetCursorPosX(ctx) + fw)
     ImGui.TextColored(ctx, dim_text(0.45), 'The current project has unsaved changes: REAPER will ask whether to save them first.')
     ImGui.PopTextWrapPos(ctx)
@@ -2250,7 +2268,7 @@ local function draw_footer()
     if n_open > 0 then text = text .. ' · ' .. n_open .. ' open in tabs' end
     if not state.compact then text = text .. '   |   Double-click or Enter: open   |   Right-click: more' end
   end
-  ImGui.PushFont(ctx, nil, fs(0.82))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
   local cw = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
   local show_credit = avail - cw > 200
@@ -2357,7 +2375,7 @@ local function draw_folder_modal()
   ImGui.SetNextItemWidth(ctx, 300)
   local _; _, fe.name = ImGui.InputTextWithHint(ctx, '##foldername', 'Folder name', fe.name)
   local entered = enter_pressed_on_last_item()
-  ImGui.PushFont(ctx, nil, fs(0.8))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   ImGui.TextColored(ctx, dim_text(0.4), 'Folders only exist in the dashboard. Nothing moves on disk.')
   ImGui.PopFont(ctx)
   local name = trim(fe.name or '')
@@ -2406,7 +2424,7 @@ local function draw_rename_modal()
   ImGui.SetNextItemWidth(ctx, 320)
   local _; _, rn.name = ImGui.InputTextWithHint(ctx, '##projname', rn.e.file_name, rn.name)
   local entered = enter_pressed_on_last_item()
-  ImGui.PushFont(ctx, nil, fs(0.8))
+  ImGui.PushFont(ctx, nil, fs(FS.small))
   ImGui.TextColored(ctx, dim_text(0.45), 'File: ' .. basename(rn.e.path))
   ImGui.TextColored(ctx, dim_text(0.4), 'Only the name shown in the dashboard changes. The file on disk keeps its name.\nLeave it empty to use the file name again.')
   ImGui.PopFont(ctx)
