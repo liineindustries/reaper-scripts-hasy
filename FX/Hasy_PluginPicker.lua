@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.5
+-- @version 0.3.6
 -- @changelog
---   "Add Plugin" and "Edit" buttons are now icon-only (+ and pencil), with tooltips.
+--   Smaller pencil icon on the edit-groups button.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.5'
+local VERSION = '0.3.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1424,8 +1424,9 @@ local function icon_button(id, kind, tooltip)
     ImGui.DrawList_AddLine(dl, cx - k, cy, cx + k, cy, col, 2)
     ImGui.DrawList_AddLine(dl, cx, cy - k, cx, cy + k, col, 2)
   elseif kind == 'pencil' then
+    k = sz * 0.19 -- the pencil reads heavier than the plus, so draw it smaller
     -- body runs from top-right to bottom-left, tip at bottom-left
-    local d = k * 0.30 -- half the body thickness, along the perpendicular
+    local d = k * 0.26 -- half the body thickness, along the perpendicular
     local ax, ay = cx + k, cy - k           -- top-right end
     local bx, by = cx - k * 0.45, cy + k * 0.45 -- where the tip starts
     ImGui.DrawList_AddQuadFilled(dl,
