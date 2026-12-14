@@ -1,8 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.6
+-- @version 0.3.7
 -- @changelog
---   Smaller pencil icon on the edit-groups button.
+--   Shortcut hints moved from the footer into an "i" button: hover it to see them all.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.6'
+local VERSION = '0.3.7'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1414,7 +1414,7 @@ end
 local function icon_button(id, kind, tooltip)
   local sz = ImGui.GetFrameHeight(ctx)
   local pressed = ImGui.Button(ctx, '##' .. id, sz, sz)
-  ImGui.SetItemTooltip(ctx, tooltip)
+  if tooltip then ImGui.SetItemTooltip(ctx, tooltip) end
   local x1, y1 = ImGui.GetItemRectMin(ctx)
   local dl = ImGui.GetWindowDrawList(ctx)
   local col = ImGui.GetStyleColor(ctx, ImGui.Col_Text)
@@ -1433,6 +1433,11 @@ local function icon_button(id, kind, tooltip)
       ax - d, ay - d, ax + d, ay + d, bx + d, by + d, bx - d, by - d, col)
     ImGui.DrawList_AddTriangleFilled(dl,
       bx - d, by - d, bx + d, by + d, cx - k, cy + k, col)
+  elseif kind == 'info' then
+    local rad = sz * 0.30
+    ImGui.DrawList_AddCircle(dl, cx, cy, rad, col, 0, 1.5)
+    ImGui.DrawList_AddCircleFilled(dl, cx, cy - rad * 0.45, 1.6, col)
+    ImGui.DrawList_AddLine(dl, cx, cy - rad * 0.08, cx, cy + rad * 0.55, col, 2)
   end
   return pressed
 end
@@ -1774,6 +1779,34 @@ local function draw_grid(list, height)
   if visible then ImGui.EndChild(ctx) end -- ReaImGui: only when BeginChild returned true
 end
 
+local SHORTCUTS = {
+  { 'Double-click / Enter', 'Insert on the selected tracks' },
+  { ALT_NAME .. '+double-click', 'Insert on the selected items (take FX)' },
+  { 'Shift+double-click', 'Insert and keep the picker open' },
+  { 'Drag a tile', 'Drop on a track, item or group' },
+  { MOD_NAME .. '+drag', 'Reorder tiles' },
+  { 'Right-click', 'Tile options' },
+  { 'Arrow keys', 'Move the selection' },
+  { 'Tab / Shift+Tab', 'Next / previous group' },
+  { '!name in search', 'Filter by group' },
+  { 'Esc', 'Close' },
+}
+
+local function draw_shortcuts_tooltip()
+  if not ImGui.BeginTooltip(ctx) then return end
+  ImGui.TextColored(ctx, settings.col_accent, 'Shortcuts')
+  ImGui.Spacing(ctx)
+  if ImGui.BeginTable(ctx, '##shortcuts', 2) then
+    for _, row in ipairs(SHORTCUTS) do
+      ImGui.TableNextRow(ctx)
+      ImGui.TableNextColumn(ctx); ImGui.Text(ctx, row[1])
+      ImGui.TableNextColumn(ctx); ImGui.TextDisabled(ctx, row[2])
+    end
+    ImGui.EndTable(ctx)
+  end
+  ImGui.EndTooltip(ctx)
+end
+
 local function draw_footer(n_shown)
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
   local start_x = ImGui.GetCursorPosX(ctx)
@@ -1785,23 +1818,22 @@ local function draw_footer(n_shown)
   local credit_w = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
   local credit_gap = 20
   local credit_x = start_x + avail - settings_w - count_w - sp * 2 - credit_gap - credit_w
-  local text_max = credit_x - start_x - credit_gap
 
-  local text, col
+  -- all shortcuts live in the tooltip of the "i" button
+  ImGui.PushStyleColor(ctx, ImGui.Col_Button, 0)
+  icon_button('shortcuts', 'info')
+  ImGui.PopStyleColor(ctx)
+  if ImGui.IsItemHovered(ctx) or ImGui.IsItemActive(ctx) then draw_shortcuts_tooltip() end
+
   if state.toast and r.time_precise() - state.toast_t < 5 then
-    text, col = state.toast, settings.col_accent
-  else
-    col = with_alpha(settings.col_text, 0.45)
-    local long = ('Double-click/Enter: insert  |  Drag to a track, item or group  |  %s+double-click: on items  |  Shift: keep open  |  Tab: next group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close')
-      :format(ALT_NAME, MOD_NAME)
-    local short = ('Double-click: insert  |  Drag to a track or group  |  Right-click: options  |  %s+drag: reorder  |  Esc: close'):format(MOD_NAME)
-    text = ImGui.CalcTextSize(ctx, long) <= text_max and long or short
+    ImGui.SameLine(ctx)
+    local text_max = credit_x - ImGui.GetCursorPosX(ctx) - credit_gap
+    ImGui.AlignTextToFramePadding(ctx)
+    local cx, cy = ImGui.GetCursorScreenPos(ctx)
+    ImGui.PushClipRect(ctx, cx, cy, cx + text_max, cy + ImGui.GetFrameHeight(ctx), true)
+    ImGui.TextColored(ctx, settings.col_accent, state.toast)
+    ImGui.PopClipRect(ctx)
   end
-  ImGui.AlignTextToFramePadding(ctx)
-  local cx, cy = ImGui.GetCursorScreenPos(ctx)
-  ImGui.PushClipRect(ctx, cx, cy, cx + text_max, cy + ImGui.GetFrameHeight(ctx), true)
-  ImGui.TextColored(ctx, col, text)
-  ImGui.PopClipRect(ctx)
 
   ImGui.SameLine(ctx, credit_x)
   ImGui.TextDisabled(ctx, credit_pre)
