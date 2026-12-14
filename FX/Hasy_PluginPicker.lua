@@ -1,9 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.4
+-- @version 0.3.5
 -- @changelog
---   New default colors: accent #00B8EB, background #101112.
---   Colors you already set in the settings are kept.
+--   "Add Plugin" and "Edit" buttons are now icon-only (+ and pencil), with tooltips.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.4'
+local VERSION = '0.3.5'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1411,6 +1410,32 @@ local function button_width(label)
   return ImGui.CalcTextSize(ctx, label) + pad_x * 2
 end
 
+-- Square button with a drawn icon ('plus' or 'pencil') instead of text.
+local function icon_button(id, kind, tooltip)
+  local sz = ImGui.GetFrameHeight(ctx)
+  local pressed = ImGui.Button(ctx, '##' .. id, sz, sz)
+  ImGui.SetItemTooltip(ctx, tooltip)
+  local x1, y1 = ImGui.GetItemRectMin(ctx)
+  local dl = ImGui.GetWindowDrawList(ctx)
+  local col = ImGui.GetStyleColor(ctx, ImGui.Col_Text)
+  local cx, cy = x1 + sz / 2, y1 + sz / 2
+  local k = sz * 0.26
+  if kind == 'plus' then
+    ImGui.DrawList_AddLine(dl, cx - k, cy, cx + k, cy, col, 2)
+    ImGui.DrawList_AddLine(dl, cx, cy - k, cx, cy + k, col, 2)
+  elseif kind == 'pencil' then
+    -- body runs from top-right to bottom-left, tip at bottom-left
+    local d = k * 0.30 -- half the body thickness, along the perpendicular
+    local ax, ay = cx + k, cy - k           -- top-right end
+    local bx, by = cx - k * 0.45, cy + k * 0.45 -- where the tip starts
+    ImGui.DrawList_AddQuadFilled(dl,
+      ax - d, ay - d, ax + d, ay + d, bx + d, by + d, bx - d, by - d, col)
+    ImGui.DrawList_AddTriangleFilled(dl,
+      bx - d, by - d, bx + d, by + d, cx - k, cy + k, col)
+  end
+  return pressed
+end
+
 local function any_popup_open()
   return ImGui.IsPopupOpen(ctx, '', ImGui.PopupFlags_AnyPopupId | ImGui.PopupFlags_AnyPopupLevel)
 end
@@ -1425,8 +1450,8 @@ end
 
 local function draw_header()
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
-  local add_w = button_width('Add Plugin')
-  local edit_w = button_width('Edit')
+  local add_w = ImGui.GetFrameHeight(ctx)
+  local edit_w = add_w
   local avail = ImGui.GetContentRegionAvail(ctx)
 
   -- keep keyboard focus in the search box
@@ -1446,10 +1471,9 @@ local function draw_header()
   if changed then state.sel = 1 end
 
   ImGui.SameLine(ctx)
-  if ImGui.Button(ctx, 'Add Plugin') then state.open_add = true end
+  if icon_button('add_plugin', 'plus', 'Add plugins') then state.open_add = true end
   ImGui.SameLine(ctx)
-  if ImGui.Button(ctx, 'Edit##groups') then state.open_groups = true end
-  ImGui.SetItemTooltip(ctx, 'Edit groups: add, rename, reorder, delete')
+  if icon_button('edit_groups', 'pencil', 'Edit groups: add, rename, reorder, delete') then state.open_groups = true end
 end
 
 local function tab_button(label, selected, id)
@@ -1698,7 +1722,7 @@ local function draw_grid(list, height)
     if n == 0 then
       ImGui.Dummy(ctx, 0, 30)
       if #lib.plugins == 0 then
-        ImGui.TextDisabled(ctx, 'Your picker is empty. Click "Add Plugin" to choose the plugins you actually use.')
+        ImGui.TextDisabled(ctx, 'Your picker is empty. Click the + button to choose the plugins you actually use.')
       else
         ImGui.TextDisabled(ctx, 'No plugins match.')
       end
