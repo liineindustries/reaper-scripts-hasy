@@ -1,11 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.4.0
+-- @version 0.4.1
 -- @changelog
---   Same look as the other Hasy scripts: shared colors, font size (14) and spacing.
---   Header and footer now match Track Templates: the Settings gear sits next to the search box,
---   and the footer shows the plugin count on the left and the credit on the right (hover the count for all shortcuts).
---   Colors and font size still on the old defaults move to the new ones; colors you picked yourself are kept.
+--   Fixed: 0.4.0 stopped with a "Missing End()" error as soon as the window opened (a footer bug).
+--   If something goes wrong, the script now prints the error to the ReaScript console and closes cleanly.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -16,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.4.0'
+local VERSION = '0.4.1'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1886,7 +1884,9 @@ local function draw_footer(n_shown, compact)
   ImGui.PushClipRect(ctx, cx, cy, cx + text_w, cy + ImGui.GetFrameHeight(ctx), true)
   ImGui.TextColored(ctx, col, text)
   ImGui.PopClipRect(ctx)
-  if ImGui.IsMouseHoveringRect(ctx, cx, cy, cx + math.min(text_w, ImGui.CalcTextSize(ctx, text)), cy + ImGui.GetFrameHeight(ctx))
+  local tw = (ImGui.CalcTextSize(ctx, text)) or 0
+  local hover_w = math.max(0, math.min(text_w or 0, tw))
+  if ImGui.IsMouseHoveringRect(ctx, cx, cy, cx + hover_w, cy + ImGui.GetFrameHeight(ctx))
     and not any_popup_open() then
     ImGui.PopFont(ctx)
     draw_shortcuts_tooltip()
@@ -2434,7 +2434,7 @@ local function set_toggle(on)
   r.RefreshToolbar(0)
 end
 
-local function loop()
+local function frame()
   state.frame = state.frame + 1
   loads_this_frame = 0
   if not ImGui.IsMouseDown(ctx, 0) then
@@ -2452,6 +2452,15 @@ local function loop()
   ImGui.PopFont(ctx)
 
   if cap then process_capture() end
+end
+
+local function loop()
+  local ok, err = xpcall(frame, debug.traceback)
+  if not ok then
+    r.ShowConsoleMsg(('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err)))
+    set_toggle(false)
+    return
+  end
   if state.open then
     r.defer(loop)
   else
