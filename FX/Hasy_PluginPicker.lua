@@ -1,9 +1,10 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.8
+-- @version 0.3.9
 -- @changelog
---   Fix: the Settings panel no longer grows wider on its own.
---   Settings panel has a capped size (max 640 x 640) and scrolls inside; Done stays at the bottom.
+--   No highlight on the search box, and no selection ring on a tile until you click one or use the arrow keys.
+--   Narrow windows: the footer credit moves to its own row instead of overlapping the "i" button,
+--   and the search hint shortens to fit.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +15,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.8'
+local VERSION = '0.3.9'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -236,6 +237,7 @@ local state = {
   query = '',
   tab = nil,        -- current group name, nil = All
   sel = 1,          -- selected index in the filtered list
+  show_sel = false, -- draw the selection ring only once the user picked a tile (click / arrows)
   cols = 1,
   scroll_to_sel = false,
   place_window = true,
@@ -1195,7 +1197,7 @@ local function cycle_tab(dir)
   for i, g in ipairs(lib.groups) do if g == state.tab then cur = i end end
   cur = (cur + dir) % (n + 1)
   state.tab = cur == 0 and nil or lib.groups[cur]
-  state.sel = 1
+  state.sel, state.show_sel = 1, false
 end
 
 ------------------------------------------------------------------------
@@ -1328,7 +1330,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   end
 
   -- single click selects, double-click inserts (a stray click can't add a plugin)
-  if clicked and not reorder_mod and not state.track_drag then state.sel = i end
+  if clicked and not reorder_mod and not state.track_drag then state.sel, state.show_sel = i, true end
   if hovered and not reorder_mod and not state.track_drag and ImGui.IsMouseDoubleClicked(ctx, ImGui.MouseButton_Left) then
     state.sel = i
     activate_plugin(p)
@@ -1393,7 +1395,7 @@ local function draw_tile(dl, p, i, x, y, w, img_h, h, line_h)
   end
 
   -- selection / drop marker
-  if i == state.sel then
+  if i == state.sel and state.show_sel then
     ImGui.DrawList_AddRect(dl, x, y, x + w, y + h, s.col_accent, 8, 0, 2)
   end
   if state.dragging == p.name then -- the tile being moved
@@ -1467,15 +1469,17 @@ local function draw_header()
     and ImGui.IsWindowFocused(ctx, ImGui.FocusedFlags_RootAndChildWindows))
   if want_focus then ImGui.SetKeyboardFocusHere(ctx) end
 
-  ImGui.SetNextItemWidth(ctx, avail - add_w - edit_w - sp * 2)
-  ImGui.PushStyleVar(ctx, ImGui.StyleVar_FrameBorderSize, 1.5)
-  ImGui.PushStyleColor(ctx, ImGui.Col_Border, settings.col_accent)
+  local search_w = avail - add_w - edit_w - sp * 2
+  local pad_x = ImGui.GetStyleVar(ctx, ImGui.StyleVar_FramePadding)
+  local hint = 'Search...   (!group to filter, Tab to switch group)'
+  for _, h in ipairs({ hint, 'Search...   (!group, Tab: next group)', 'Search...' }) do
+    hint = h
+    if ImGui.CalcTextSize(ctx, h) + pad_x * 2 <= search_w then break end
+  end
+  ImGui.SetNextItemWidth(ctx, search_w)
   local changed
-  changed, state.query = ImGui.InputTextWithHint(ctx, '##search',
-    'Search...   (!group to filter, Tab to switch group)', state.query)
-  ImGui.PopStyleColor(ctx)
-  ImGui.PopStyleVar(ctx)
-  if changed then state.sel = 1 end
+  changed, state.query = ImGui.InputTextWithHint(ctx, '##search', hint, state.query)
+  if changed then state.sel, state.show_sel = 1, false end
 
   ImGui.SameLine(ctx)
   if icon_button('add_plugin', 'plus', 'Add plugins') then state.open_add = true end
@@ -1564,7 +1568,7 @@ end
 
 local function select_tab(g)
   state.tab = g
-  state.sel = 1
+  state.sel, state.show_sel = 1, false
 end
 
 -- "N more" list: every group that didn't fit, with a filter box
@@ -1808,17 +1812,34 @@ local function draw_shortcuts_tooltip()
   ImGui.EndTooltip(ctx)
 end
 
-local function draw_footer(n_shown)
+local CREDIT_PRE, CREDIT_NAME = 'Created by ', 'Hasy Miller'
+local CREDIT_GAP = 20
+
+-- The footer is one row when everything fits; otherwise the credit gets its own row.
+local function footer_layout(n_shown)
   local sp = ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing)
-  local start_x = ImGui.GetCursorPosX(ctx)
   local avail = ImGui.GetContentRegionAvail(ctx)
-  local settings_w = button_width('Settings')
-  local count = ('%d / %d'):format(n_shown, #lib.plugins)
-  local count_w = ImGui.CalcTextSize(ctx, count)
-  local credit_pre, credit_name = 'Created by ', 'Hasy Miller'
-  local credit_w = ImGui.CalcTextSize(ctx, credit_pre) + ImGui.CalcTextSize(ctx, credit_name)
-  local credit_gap = 20
-  local credit_x = start_x + avail - settings_w - count_w - sp * 2 - credit_gap - credit_w
+  local L = {
+    sp = sp, avail = avail,
+    info_w = ImGui.GetFrameHeight(ctx),
+    settings_w = button_width('Settings'),
+    count = ('%d / %d'):format(n_shown, #lib.plugins),
+    credit_w = ImGui.CalcTextSize(ctx, CREDIT_PRE) + ImGui.CalcTextSize(ctx, CREDIT_NAME),
+  }
+  L.count_w = ImGui.CalcTextSize(ctx, L.count)
+  local need = L.info_w + CREDIT_GAP + L.credit_w + CREDIT_GAP + L.count_w + sp + L.settings_w
+  L.two_rows = need > avail
+  L.height = ImGui.GetFrameHeightWithSpacing(ctx) * (L.two_rows and 2 or 1)
+  return L
+end
+
+local function draw_footer(L)
+  local sp, avail = L.sp, L.avail
+  local start_x = ImGui.GetCursorPosX(ctx)
+  local settings_w, count, count_w, credit_w = L.settings_w, L.count, L.count_w, L.credit_w
+  local credit_gap = CREDIT_GAP
+  local right_x = start_x + avail - settings_w - count_w - sp -- where the count starts
+  local credit_x = L.two_rows and right_x or (right_x - credit_gap - credit_w)
 
   -- all shortcuts live in the tooltip of the "i" button
   ImGui.PushStyleColor(ctx, ImGui.Col_Button, 0)
@@ -1836,15 +1857,26 @@ local function draw_footer(n_shown)
     ImGui.PopClipRect(ctx)
   end
 
-  ImGui.SameLine(ctx, credit_x)
-  ImGui.TextDisabled(ctx, credit_pre)
-  ImGui.SameLine(ctx, 0, 0)
-  ImGui.TextColored(ctx, settings.col_accent, credit_name)
+  if not L.two_rows then
+    ImGui.SameLine(ctx, credit_x)
+    ImGui.TextDisabled(ctx, CREDIT_PRE)
+    ImGui.SameLine(ctx, 0, 0)
+    ImGui.TextColored(ctx, settings.col_accent, CREDIT_NAME)
+  end
 
-  ImGui.SameLine(ctx, start_x + avail - settings_w - count_w - sp)
+  ImGui.SameLine(ctx, right_x)
+  ImGui.AlignTextToFramePadding(ctx)
   ImGui.TextDisabled(ctx, count)
   ImGui.SameLine(ctx, start_x + avail - settings_w)
   if ImGui.Button(ctx, 'Settings') then state.open_settings = true end
+
+  if L.two_rows then -- narrow window: credit on its own row, centered
+    ImGui.SetCursorPosX(ctx, start_x + math.max(0, (avail - credit_w) / 2))
+    ImGui.AlignTextToFramePadding(ctx)
+    ImGui.TextDisabled(ctx, CREDIT_PRE)
+    ImGui.SameLine(ctx, 0, 0)
+    ImGui.TextColored(ctx, settings.col_accent, CREDIT_NAME)
+  end
 end
 
 ------------------------------------------------------------------------
@@ -2257,12 +2289,13 @@ local function handle_keys(list, popup_was_open)
   local n = #list
   local function move(d)
     if n == 0 then return end
-    state.sel = math.max(1, math.min(n, state.sel + d))
+    if state.show_sel then state.sel = math.max(1, math.min(n, state.sel + d)) end
+    state.show_sel = true -- first arrow press just reveals the selection
     state.scroll_to_sel = true
   end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
     if settings.dock_id == 0 then state.open = false
-    elseif state.query ~= '' then state.query = ''; state.sel = 1 end -- docked: Esc clears the search
+    elseif state.query ~= '' then state.query = ''; state.sel, state.show_sel = 1, false end -- docked: Esc clears the search
     return
   end
   if ImGui.IsKeyPressed(ctx, ImGui.Key_Enter) or ImGui.IsKeyPressed(ctx, ImGui.Key_KeypadEnter) then
@@ -2350,10 +2383,10 @@ local function draw_main()
     draw_header()
     draw_tabs()
     ImGui.Separator(ctx)
-    local footer_h = ImGui.GetFrameHeightWithSpacing(ctx)
+    local footer = footer_layout(#list)
     local _, avail_h = ImGui.GetContentRegionAvail(ctx)
-    draw_grid(list, avail_h - footer_h)
-    draw_footer(#list)
+    draw_grid(list, avail_h - footer.height)
+    draw_footer(footer)
 
     draw_add_modal(win_w, win_h)
     draw_rename_modal()
