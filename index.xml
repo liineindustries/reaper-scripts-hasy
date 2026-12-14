@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="f565d28f176f4e5aecb92b5c14a4ad84afc4abac">
+<index version="1" name="hasy Scripts" commit="226abb40e75e62f1ae7b0df745044aff8cabb3d4">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -113,6 +113,10 @@ Colors you already set in the settings are kept.]]></changelog>
       <version name="0.3.5" author="Hasy Miller" time="2026-12-14T15:01:38Z">
         <changelog><![CDATA["Add Plugin" and "Edit" buttons are now icon-only (+ and pencil), with tooltips.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/f565d28f176f4e5aecb92b5c14a4ad84afc4abac/FX/Hasy_PluginPicker.lua</source>
+      </version>
+      <version name="0.3.6" author="Hasy Miller" time="2026-12-14T15:18:15Z">
+        <changelog><![CDATA[Smaller pencil icon on the edit-groups button.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/226abb40e75e62f1ae7b0df745044aff8cabb3d4/FX/Hasy_PluginPicker.lua</source>
       </version>
     </reapack>
   </category>
