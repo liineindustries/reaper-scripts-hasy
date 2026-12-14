@@ -1,8 +1,8 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.6
+-- @version 0.1.7
 -- @changelog
---   Closing the window with the X button now turns the toolbar button off.
+--   More padding inside the template list, so rows no longer touch its edges.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -17,7 +17,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.6'
+local VERSION = '0.1.7'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1085,7 +1085,11 @@ end
 
 local function draw_list(docked, h)
   state.drop_folder = nil
-  if not ImGui.BeginChild(ctx, '##list', 0, h, ImGui.ChildFlags_None) then return end
+  -- Keep the rows off the panel's rounded edges.
+  ImGui.PushStyleVar(ctx, ImGui.StyleVar_WindowPadding, 10, 8)
+  local visible = ImGui.BeginChild(ctx, '##list', 0, h, ImGui.ChildFlags_AlwaysUseWindowPadding)
+  ImGui.PopStyleVar(ctx)
+  if not visible then return end
   ImGui.PushStyleVar(ctx, ImGui.StyleVar_ItemSpacing, 8, 2)
   if #state.templates == 0 and #state.folders == 0 then
     ImGui.Dummy(ctx, 0, 6)
