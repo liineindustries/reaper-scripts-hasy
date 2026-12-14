@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="hasy Scripts" commit="e57ed47270cd8b77bab4e649940925c5b3e3155e">
+<index version="1" name="hasy Scripts" commit="dcc2a920f58c3c8e36d78fb99d961fcb24825eb3">
   <category name="FX">
     <reapack name="Hasy_PluginPicker.lua" type="script" desc="Plugin Picker - visual plugin browser">
       <metadata>
@@ -322,6 +322,10 @@ between them (right-click > Move to folder, or drag a template onto a folder).]]
       <version name="0.1.6" author="Hasy Miller" time="2026-12-14T13:39:59Z">
         <changelog><![CDATA[Closing the window with the X button now turns the toolbar button off.]]></changelog>
         <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/a67bc849d7740ba26005e634730081d66d5b495e/Track/Hasy_TrackTemplates.lua</source>
+      </version>
+      <version name="0.1.7" author="Hasy Miller" time="2026-12-14T16:11:20Z">
+        <changelog><![CDATA[More padding inside the template list, so rows no longer touch its edges.]]></changelog>
+        <source main="main">https://github.com/liineindustries/reaper-scripts-hasy/raw/dcc2a920f58c3c8e36d78fb99d961fcb24825eb3/Track/Hasy_TrackTemplates.lua</source>
       </version>
     </reapack>
   </category>
