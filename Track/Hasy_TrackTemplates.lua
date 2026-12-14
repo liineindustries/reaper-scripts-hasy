@@ -1,9 +1,8 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.5
+-- @version 0.1.6
 -- @changelog
---   Folders: create, rename and trash folders, collapse them, and move templates
---   between them (right-click > Move to folder, or drag a template onto a folder).
+--   Closing the window with the X button now turns the toolbar button off.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -18,7 +17,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.5'
+local VERSION = '0.1.6'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1222,21 +1221,39 @@ local function frame()
   ImGui.PopFont(ctx)
 end
 
+-- Toolbar on/off state. set_action_options alone doesn't always reach the
+-- toolbar button, so set the toggle state directly and refresh the toolbars.
+local _, _, ACTION_SECTION, ACTION_CMD = r.get_action_context()
+local function set_toggle(on)
+  -- 1 = running the action again closes the window; each call replaces the
+  -- options, so it must be passed together with 4 (on)
+  if r.set_action_options then r.set_action_options(on and (1 | 4) or 8) end
+  if ACTION_CMD and ACTION_CMD > 0 then
+    r.SetToggleCommandState(ACTION_SECTION, ACTION_CMD, on and 1 or 0)
+    r.RefreshToolbar2(ACTION_SECTION, ACTION_CMD)
+  end
+  r.RefreshToolbar(0)
+end
+
 local function loop()
   local ok, err = xpcall(frame, debug.traceback)
   if not ok then
     r.ShowConsoleMsg(('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err)))
+    set_toggle(false)
     return
   end
-  if state.open then r.defer(loop) end
+  if state.open then
+    r.defer(loop)
+  else
+    set_toggle(false) -- right away, so the toolbar button updates as the window closes
+  end
 end
 
 rescan()
 
--- Running the action again while it's open closes it (toggle).
-if r.set_action_options then r.set_action_options(1 | 4) end
+set_toggle(true)
 r.atexit(function()
   save_settings()
-  if r.set_action_options then r.set_action_options(8) end
+  set_toggle(false)
 end)
 r.defer(loop)
