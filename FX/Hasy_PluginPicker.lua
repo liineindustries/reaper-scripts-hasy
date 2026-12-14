@@ -1,8 +1,9 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.3.7
+-- @version 0.3.8
 -- @changelog
---   Shortcut hints moved from the footer into an "i" button: hover it to see them all.
+--   Fix: the Settings panel no longer grows wider on its own.
+--   Settings panel has a capped size (max 640 x 640) and scrolls inside; Done stays at the bottom.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -13,7 +14,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.3.7'
+local VERSION = '0.3.8'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2151,10 +2152,15 @@ local function draw_settings_modal()
     state.open_settings = false
     ImGui.OpenPopup(ctx, 'Settings')
   end
-  if not ImGui.BeginPopupModal(ctx, 'Settings', true, ImGui.WindowFlags_AlwaysAutoResize) then return end
+  -- Fixed, capped size (no auto-resize): the settings scroll inside, the footer stays put.
+  ImGui.SetNextWindowSize(ctx, 540, 560, ImGui.Cond_Appearing)
+  ImGui.SetNextWindowSizeConstraints(ctx, 340, 260, 640, 640)
+  if not ImGui.BeginPopupModal(ctx, 'Settings', true) then return end
   local s = settings
   local _, rv
   local W = 260
+  local footer_h = ImGui.GetFrameHeightWithSpacing(ctx) + ImGui.GetStyleVar(ctx, ImGui.StyleVar_ItemSpacing) * 2
+  if ImGui.BeginChild(ctx, '##settings_body', 0, -footer_h) then
 
   ImGui.SeparatorText(ctx, 'Grid')
   ImGui.SetNextItemWidth(ctx, W); _, s.tile_width = ImGui.SliderInt(ctx, 'Minimum tile width', s.tile_width, 100, 420)
@@ -2220,6 +2226,8 @@ local function draw_settings_modal()
   if ImGui.Button(ctx, 'Reset colors') then
     for k, v in pairs(DEFAULT_COLORS) do s[k] = v end
   end
+  ImGui.EndChild(ctx)
+  end
 
   ImGui.Separator(ctx)
   if ImGui.Button(ctx, 'Open data folder') then
@@ -2228,7 +2236,10 @@ local function draw_settings_modal()
   end
   ImGui.SameLine(ctx)
   ImGui.TextDisabled(ctx, SCRIPT_NAME .. ' v' .. VERSION)
-  ImGui.SameLine(ctx, ImGui.GetWindowWidth(ctx) - button_width('Done') - 16)
+  ImGui.SameLine(ctx)
+  local done_w = button_width('Done')
+  local avail_x = ImGui.GetContentRegionAvail(ctx)
+  if avail_x > done_w then ImGui.SetCursorPosX(ctx, ImGui.GetCursorPosX(ctx) + avail_x - done_w) end
   if ImGui.Button(ctx, 'Done') or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape) then
     save_settings()
     wrap_cache = {}
