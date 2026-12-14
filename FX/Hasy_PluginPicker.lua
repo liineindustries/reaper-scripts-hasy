@@ -1,9 +1,8 @@
 -- @description Plugin Picker - visual plugin browser
 -- @author Hasy Miller
--- @version 0.4.1
+-- @version 0.4.2
 -- @changelog
---   Fixed: 0.4.0 stopped with a "Missing End()" error as soon as the window opened (a footer bug).
---   If something goes wrong, the script now prints the error to the ReaScript console and closes cleanly.
+--   Errors are now also saved to error.log in the script's data folder, like Sample Browser and Project Dashboard.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   Personal visual plugin picker for REAPER.
@@ -14,7 +13,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Plugin Picker'
-local VERSION = '0.4.1'
+local VERSION = '0.4.2'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Plugin Picker needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -2454,10 +2453,18 @@ local function frame()
   if cap then process_capture() end
 end
 
+local ERROR_LOG = DATA_DIR .. '/error.log'
+local function report_error(err)
+  local msg = ('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err))
+  local f = io.open(ERROR_LOG, 'w')
+  if f then f:write(os.date('%Y-%m-%d %H:%M:%S'), '\n', msg) f:close() end
+  r.ShowConsoleMsg(msg .. 'Saved to ' .. ERROR_LOG .. '\n')
+end
+
 local function loop()
   local ok, err = xpcall(frame, debug.traceback)
   if not ok then
-    r.ShowConsoleMsg(('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err)))
+    report_error(err)
     set_toggle(false)
     return
   end

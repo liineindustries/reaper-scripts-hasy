@@ -1,8 +1,8 @@
 -- @description Track Templates - search your track templates and add them to the project or to a track
 -- @author Hasy Miller
--- @version 0.1.8
+-- @version 0.1.9
 -- @changelog
---   Shared look with the other Hasy scripts: same theme and type scale.
+--   Errors are now also saved to error.log in the script's data folder, like Sample Browser and Project Dashboard.
 -- @link GitHub https://github.com/liineindustries/reaper-scripts-hasy
 -- @about
 --   A small, searchable list of your track templates.
@@ -17,7 +17,7 @@
 
 local r = reaper
 local SCRIPT_NAME = 'Track Templates'
-local VERSION = '0.1.8'
+local VERSION = '0.1.9'
 
 if not r.ImGui_GetBuiltinPath then
   r.MB('Track Templates needs ReaImGui 0.10 or newer.\nInstall it with ReaPack (ReaTeam Extensions).', SCRIPT_NAME, 0)
@@ -1269,10 +1269,18 @@ local function set_toggle(on)
   r.RefreshToolbar(0)
 end
 
+local ERROR_LOG = DATA_DIR .. '/error.log'
+local function report_error(err)
+  local msg = ('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err))
+  local f = io.open(ERROR_LOG, 'w')
+  if f then f:write(os.date('%Y-%m-%d %H:%M:%S'), '\n', msg) f:close() end
+  r.ShowConsoleMsg(msg .. 'Saved to ' .. ERROR_LOG .. '\n')
+end
+
 local function loop()
   local ok, err = xpcall(frame, debug.traceback)
   if not ok then
-    r.ShowConsoleMsg(('%s %s\n%s\n'):format(SCRIPT_NAME, VERSION, tostring(err)))
+    report_error(err)
     set_toggle(false)
     return
   end
